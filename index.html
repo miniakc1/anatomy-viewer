@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D 인체 해부학 뷰어 (Z-Anatomy)</title>
+<style>
+  :root { --bg:#eef0f2; --panel:#fff; --line:#d5d9de; --text:#1d2126; --muted:#5b636d; --accent:#2f6fd0; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; font:14px/1.45 system-ui,"Malgun Gothic",sans-serif; color:var(--text); background:var(--bg); overflow:hidden; }
+  #view { position:fixed; inset:0; }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  #layers { top:12px; left:12px; width:230px; }
+  #info { top:12px; right:12px; width:320px; max-height:calc(100% - 70px); display:flex; flex-direction:column; }
+  h1 { font-size:15px; margin:0 0 10px; }
+  h2 { font-size:13px; margin:12px 0 6px; color:var(--muted); font-weight:600; }
+  .row { display:grid; grid-template-columns:14px 1fr 90px; align-items:center; gap:8px; margin:6px 0; }
+  .swatch { width:14px; height:14px; border-radius:3px; }
+  input[type=range] { width:90px; }
+  button[aria-pressed="true"] { background:#3b82f6; color:#fff; border-color:#3b82f6; }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--line); background:#f6f7f8; border-radius:6px; cursor:pointer; }
+  button:hover { background:#eceef1; }
+  .btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  #search { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  #results { flex-shrink:0; list-style:none; margin:6px 0 0; padding:0; max-height:180px; overflow:auto; }
+  #results li { padding:4px 6px; border-radius:4px; cursor:pointer; }
+  #results li:hover { background:#eef3fb; }
+  #sel { overflow:auto; }
+  #sel .name { font-size:16px; font-weight:600; margin:4px 0; }
+  #sel .en { color:var(--muted); margin-bottom:2px; }
+  .tag { font-size:11px; font-weight:500; color:#8a5a00; background:#fff3d6; border:1px solid #f0d9a0; border-radius:4px; padding:0 5px; vertical-align:middle; }
+  #sel .group { color:var(--muted); font-size:12px; }
+  #sel .def { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; }
+  #status { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  #credit { position:fixed; left:12px; right:12px; bottom:8px; font-size:11px; color:var(--muted); text-align:center; }
+  #credit a { color:inherit; }
+  .hint { color:var(--muted); font-size:12px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+
+<div id="layers" class="panel">
+  <h1>레이어</h1>
+  <div class="btns" role="group" aria-label="성별"><button id="sexM" aria-pressed="true">남성</button><button id="sexF" aria-pressed="false">여성</button></div>
+  <div id="layerRows"></div>
+  <label class="hint" for="depth">근육 깊이: 얕은층 → 깊은층 <span id="depthInfo">(계산 중…)</span></label>
+  <input id="depth" type="range" min="0" max="1" step="0.02" value="0" disabled style="width:100%" aria-label="근육 깊이">
+  <div class="btns">
+    <button id="hideSel" disabled>선택 숨기기</button>
+    <button id="unhide">모두 보이기</button>
+    <button id="resetCam">시점 초기화</button>
+  </div>
+  <label class="hint"><input type="checkbox" id="showFascia"> 근막·건막 보이기</label>
+  <div class="hint">같은 곳을 다시 클릭: 한 층 아래 선택<br>H: 선택 숨기기 · Z: 되돌리기</div>
+  <p class="hint">드래그: 회전 · 우클릭 드래그: 이동 · 휠: 확대<br>클릭: 부위 선택</p>
+</div>
+
+<div id="info" class="panel">
+  <input id="search" type="search" placeholder="부위 검색 (예: 대퇴골, 넙다리뼈, femur)" autocomplete="off">
+  <ul id="results"></ul>
+  <div id="sel"><p class="hint">부위를 클릭하거나 검색하세요.</p></div>
+</div>
+
+<div id="status">모델 불러오는 중…</div>
+
+<div id="credit">
+  모델: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0) ·
+  원본: <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/" target="_blank" rel="noopener">BodyParts3D</a>, The Database Center for Life Science (CC BY-SA 2.1 JP) ·
+  설명문: Wikipedia (CC BY-SA 3.0), 한글 설명은 그 앞부분을 요약 번역 ·
+  한글 용어: 구용어(한자어) 우선 표시, 신용어는 <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (CC0)와 자체 번역("번역" 표시) ·
+  여성 생식기관: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female), 골반에 맞춰 크기·위치 조정 ·
+  변경: 웹용으로 메시 단순화·압축, 색상 재지정 · 개인 학습용
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+
+// outer -> inner, like peeling layers
+const LAYERS = [
+  { id: "skin",     label: "피부(체표 부위)", color: 0xe8c3a8, opacity: 0.0 },
+  { id: "muscles",  label: "근육",           color: 0xb5453a, opacity: 1.0 },
+  { id: "skeleton", label: "골격·관절",       color: 0xeee6d2, opacity: 1.0 },
+  { id: "organs",   label: "장기",           color: 0xd88a7a, opacity: 1.0 },
+  { id: "vessels",  label: "혈관",           color: 0xc0392b, opacity: 1.0 },
+  { id: "nerves",   label: "신경·감각기관",   color: 0xe3c04a, opacity: 1.0 },
+];
+
+// finer colours inside a layer, picked by structure name + collection
+function colorFor(layer, group, name) {
+  const g = (group + " " + name).toLowerCase();
+  if (layer.id === "vessels") return /vein|vena|sinus|venous/.test(g) ? 0x2f5fb3 : /lymph|thoracic duct/.test(g) ? 0x4a9a5b : /atri|ventric|valve|papillary|heart|cusp|chorda/.test(g) ? 0xa23a33 : 0xc0392b;
+  if (layer.id === "skeleton") return /joint|ligament|cartilage|suture|syndesmos|disc/.test(g) ? 0xa9c4d8 : layer.color;
+  if (layer.id === "nerves") return /central|brain|cerebr/.test(g) ? 0xd9b8b0 : /sense|eye|ear/.test(g) ? 0x9db7c9 : layer.color;
+  if (layer.id === "organs") return /lymph/.test(g) ? 0x6fae7c : /respir|lung/.test(g) ? 0xe0a8a0 : /digest/.test(g) ? 0xcf8a6a : /urin|kidney/.test(g) ? 0x9c5a4e : layer.color;
+  if (layer.id === "muscles") return /bursa|sheath/.test(g) ? 0xd8c7b8 : layer.color; // fascia stays muscle-red: it wraps the muscles
+  return layer.color;
+}
+
+const view = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeef0f2);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f96, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 100);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const draco = new DRACOLoader().setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/");
+const loader = new GLTFLoader().setDRACOLoader(draco);
+
+const parts = [];          // { mesh, layer, name, group }
+const layerState = {};     // id -> { root, mats:Set, opacity }
+const highlight = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.35, roughness: 0.5 });
+let selected = null;
+
+const status = document.getElementById("status");
+let loaded = 0;
+
+function applyOpacity(id) {
+  const st = layerState[id];
+  st.root.visible = st.opacity > 0.01;
+  for (const m of st.mats) {
+    m.opacity = st.opacity;
+    m.transparent = st.opacity < 0.99;
+    m.depthWrite = !m.transparent;
+  }
+}
+
+// layer controls
+const rows = document.getElementById("layerRows");
+for (const L of LAYERS) {
+  const row = document.createElement("label");
+  row.className = "row";
+  row.innerHTML = `<span class="swatch" style="background:#${L.color.toString(16).padStart(6, "0")}"></span>
+    <span>${L.label}</span><input type="range" min="0" max="1" step="0.05" value="${L.opacity}" aria-label="${L.label} 불투명도">`;
+  row.querySelector("input").addEventListener("input", e => {
+    if (!layerState[L.id]) return;
+    layerState[L.id].opacity = +e.target.value;
+    applyOpacity(L.id);
+  });
+  rows.appendChild(row);
+}
+
+for (const L of LAYERS) {
+  loader.load(`models/${L.id}.glb`, gltf => {
+    const root = gltf.scene;
+    const mats = new Map();
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      // loader sanitizes names (drops "."), so take the raw node name from the glTF JSON
+      const a = gltf.parser.associations.get(o);
+      if (a && a.nodes !== undefined) o.name = gltf.parser.json.nodes[a.nodes].name;
+      o.name = o.name.replace(/\.\d{3}$/, ""); // Blender's duplicate-name suffix from the conversion
+      const group = o.userData.group || "";
+      const c = colorFor(L, group, o.name);
+      if (!mats.has(c)) mats.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 0.65, metalness: 0, side: THREE.DoubleSide }));
+      o.material = mats.get(c);
+      o.userData.base = o.material;
+      o.userData.layer = L.id;
+      parts.push({ mesh: o, layer: L, name: o.name, group });
+      if (isFascia(parts.at(-1)) || !sexOK(parts.at(-1))) o.visible = false;
+    });
+    layerState[L.id] = { root, mats: new Set(mats.values()), opacity: L.opacity };
+    applyOpacity(L.id);
+    scene.add(root);
+    if (L.id === "skeleton") resetCamera();
+    loaded++;
+    status.textContent = `모델 불러오는 중… ${loaded}/${LAYERS.length}`;
+    if (L.id === "organs") loadFemale(root, mats);
+    if (loaded === LAYERS.length) { status.remove(); setTimeout(computeDepth, 50); }
+  }, undefined, err => {
+    console.error(err);
+    status.textContent = `${L.label} 불러오기 실패: 로컬 서버로 열었는지 확인하세요.`;
+  });
+}
+
+// sex: Z-Anatomy is a male body; female reproductive organs come from the NIH Human Reference Atlas (Visible Human Female)
+let sex = "m";
+const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra/i.test(n);
+const sexOK = x => (x.sex || (isMale(x.name) ? "m" : "")) === sex || !(x.sex || isMale(x.name));
+const FEMALE = [["uterus", "Uterus"], ["ovary_l", "Ovary.l"], ["ovary_r", "Ovary.r"], ["tube_l", "Uterine tube.l"], ["tube_r", "Uterine tube.r"]];
+function loadFemale(root, mats) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xd98ca0, roughness: 0.65, side: THREE.DoubleSide });
+  layerState.organs.mats.add(mat);
+  applyOpacity("organs");
+  // HRA pelvis box (VH female) fitted onto the Z-Anatomy hip bones + sacrum box, per axis
+  const g = new THREE.Group();
+  g.scale.set(0.8502, 1.0141, 0.8289);
+  g.position.set(0.00723, 0.865, 0.03591); // nudged up/back: the male bladder fills the box fit
+  root.add(g);
+  for (const [file, name] of FEMALE) loader.load(`models/female/${file}.glb`, gltf => {
+    // HRA organs come in several sub-meshes; merge them so one click selects the whole organ
+    gltf.scene.updateMatrixWorld(true);
+    const geos = [];
+    gltf.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const geo = new THREE.BufferGeometry().setAttribute("position", o.geometry.attributes.position);
+      if (o.geometry.index) geo.setIndex(o.geometry.index);
+      geos.push(geo.applyMatrix4(o.matrixWorld).toNonIndexed());
+    });
+    const o = new THREE.Mesh(mergeGeometries(geos), mat);
+    o.geometry.computeVertexNormals();
+    o.name = name;
+    o.userData = { base: mat, layer: "organs", group: "Female reproductive system (HRA)" };
+    const x = { mesh: o, layer: LAYERS.find(l => l.id === "organs"), name, group: o.userData.group, sex: "f" };
+    parts.push(x);
+    o.visible = sexOK(x);
+    g.add(o);
+  });
+}
+function setSex(s) {
+  sex = s;
+  document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
+  document.getElementById("sexF").setAttribute("aria-pressed", s === "f");
+  for (const x of parts) if (x.layer.id !== "muscles" && (x.sex || isMale(x.name))) x.mesh.visible = sexOK(x) && !hiddenStack.includes(x.mesh);
+  applyMuscleVis();
+}
+document.getElementById("sexM").onclick = () => setSex("m");
+document.getElementById("sexF").onclick = () => setSex("f");
+
+let home = null;
+function resetCamera() {
+  const st = layerState.skeleton;
+  if (!st) return;
+  const box = new THREE.Box3().setFromObject(st.root);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  home = { center, dist: size.y * 1.9 };
+  // glTF is +Y up, anterior faces -Y in Blender -> +Z in glTF
+  camera.position.set(center.x, center.y, center.z + home.dist);
+  controls.target.copy(center);
+  sun.position.set(center.x + 1, center.y + 2, center.z + 3);
+  controls.update();
+}
+document.getElementById("resetCam").onclick = resetCamera;
+
+// names: "Femur.l" -> "넙다리뼈 (좌)"; ko entries: {ko, src: "wd" (Wikidata) | "tr" (unverified translation)}
+let defs = {}, defsKo = {}, ko = {};
+fetch("models/defs_ko.json").then(r => r.json()).then(d => defsKo = d).catch(() => {});
+fetch("models/definitions.json").then(r => r.json()).then(d => defs = d).catch(() => {});
+fetch("models/names_ko.json").then(r => r.json()).then(d => ko = d).catch(() => {});
+
+function baseName(n) { return n.replace(/\.(l|r)$/, ""); }
+function side(n) { return n.endsWith(".l") ? " (좌)" : n.endsWith(".r") ? " (우)" : ""; }
+function koEntry(n) { return ko[baseName(n)] || ko[baseName(n).trim()]; }
+function displayName(n) {
+  const k = koEntry(n);
+  return (k ? k.old || k.ko : baseName(n)) + side(n);
+}
+
+const selBox = document.getElementById("sel");
+const hideBtn = document.getElementById("hideSel");
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function select(mesh) {
+  if (selected) selected.material = selected.userData.base;
+  selected = mesh;
+  hideBtn.disabled = !mesh;
+  if (!mesh) { selBox.innerHTML = `<p class="hint">부위를 클릭하거나 검색하세요.</p>`; return; }
+  mesh.material = highlight;
+  const def = defs[baseName(mesh.name)] || "", defKo = defsKo[baseName(mesh.name)] || "";
+  const layer = LAYERS.find(l => l.id === mesh.userData.layer);
+  const k = koEntry(mesh.name);
+  const tag = k && k.src === "tr" ? ` <span class="tag" title="공식 용어집 대조 전인 번역입니다">번역</span>` : "";
+  selBox.innerHTML = `<div class="name">${esc(displayName(mesh.name))}${tag}</div>
+    ${k && k.old && k.old !== k.ko ? `<div class="en">신용어: ${esc(k.ko)}</div>` : ""}
+    ${k ? `<div class="en">${esc(baseName(mesh.name) + side(mesh.name))}</div>` : ""}
+    <div class="group">${esc(layer.label)} · ${esc(mesh.userData.group || "")}</div>
+    <div class="def">${defKo ? `${esc(defKo)} <span class="tag" title="Wikipedia 첫 부분을 요약 번역했습니다">번역</span>`
+      : def ? esc(def) : '<span class="hint">설명 없음</span>'}</div>
+    ${defKo && def ? `<details class="hint"><summary>영문 원문</summary>${esc(def)}</details>` : ""}`;
+}
+
+// click to select (ignore drags)
+const ray = new THREE.Raycaster();
+let down = null;
+renderer.domElement.addEventListener("pointerdown", e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener("pointerup", e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
+  const p = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(p, camera);
+  const targets = parts.filter(x => x.mesh.visible && layerState[x.layer.id].root.visible && layerState[x.layer.id].opacity > 0.3).map(x => x.mesh);
+  const hits = [...new Set(ray.intersectObjects(targets, false).map(h => h.object))];
+  // clicking the same spot again steps one structure deeper along the ray
+  const again = lastClick && Math.hypot(e.clientX - lastClick[0], e.clientY - lastClick[1]) < 6;
+  const i = again ? hits.indexOf(selected) + 1 : 0;
+  lastClick = [e.clientX, e.clientY];
+  select(hits[i % Math.max(hits.length, 1)] || null);
+});
+let lastClick = null;
+controls.addEventListener("change", () => lastClick = null);
+
+const hiddenStack = [];
+hideBtn.onclick = () => { if (selected) { const m = selected; select(null); m.visible = false; hiddenStack.push(m); } };
+document.getElementById("unhide").onclick = () => { hiddenStack.length = 0; parts.forEach(x => x.mesh.visible = sexOK(x)); applyMuscleVis(); };
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "h" || e.key === "H") hideBtn.onclick();
+  if (e.key === "z" || e.key === "Z") { const m = hiddenStack.pop(); if (m) { m.visible = true; select(m); } }
+});
+// fascia/aponeuroses sit on top of muscles and swallow clicks, so hide them by default
+const isFascia = x => x.layer.id === "muscles" && /fascia|aponeuros|retinacul|sheath|septum|bursa/i.test(x.name);
+const showFascia = document.getElementById("showFascia");
+showFascia.onchange = () => applyMuscleVis();
+
+// depth slider: each muscle gets 0 (under the skin) .. 1 (on the bone) from distances to skin and bone surfaces
+const depthIn = document.getElementById("depth"), depthInfo = document.getElementById("depthInfo");
+function samplePoints(meshes, max) {
+  const all = [], v = new THREE.Vector3();
+  const total = meshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0);
+  const step = Math.max(1, Math.floor(total / max));
+  for (const m of meshes) {
+    const pos = m.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i += step) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); all.push(v.x, v.y, v.z); }
+  }
+  return new Float32Array(all);
+}
+function nearest(pts, x, y, z) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i += 3) { const dx = pts[i] - x, dy = pts[i + 1] - y, dz = pts[i + 2] - z, d = dx * dx + dy * dy + dz * dz; if (d < best) best = d; }
+  return Math.sqrt(best);
+}
+function computeDepth() {
+  scene.updateMatrixWorld(true);
+  const of = id => parts.filter(x => x.layer.id === id).map(x => x.mesh);
+  const skin = samplePoints(of("skin"), 6000), bone = samplePoints(of("skeleton"), 6000), v = new THREE.Vector3();
+  for (const x of parts) {
+    if (x.layer.id !== "muscles") continue;
+    const pos = x.mesh.geometry.attributes.position, ds = [];
+    // median over a few vertices: a curved sheet's centroid can sit deep inside the body
+    for (let k = 0; k < 9; k++) {
+      v.fromBufferAttribute(pos, Math.floor(k * (pos.count - 1) / 8)).applyMatrix4(x.mesh.matrixWorld);
+      const a = nearest(skin, v.x, v.y, v.z), b = nearest(bone, v.x, v.y, v.z);
+      ds.push(a / (a + b + 1e-9));
+    }
+    x.depth = ds.sort((p, q) => p - q)[4];
+  }
+  // spread the slider evenly: replace raw ratios with their rank among muscles
+  const ms = parts.filter(x => x.layer.id === "muscles").sort((p, q) => p.depth - q.depth);
+  ms.forEach((x, i) => x.depth = i / ms.length);
+  depthIn.disabled = false;
+  applyMuscleVis();
+}
+function applyMuscleVis() {
+  const t = +depthIn.value;
+  let n = 0;
+  for (const x of parts) {
+    if (x.layer.id !== "muscles") continue;
+    x.mesh.visible = (x.depth ?? 1) >= t && (!isFascia(x) || showFascia.checked) && sexOK(x) && !hiddenStack.includes(x.mesh);
+    if (x.mesh.visible) n++;
+  }
+  if (selected && !selected.visible) select(null);
+  depthInfo.textContent = `(보이는 근육 ${n}개)`;
+}
+depthIn.addEventListener("input", applyMuscleVis);
+
+// search
+const search = document.getElementById("search");
+const results = document.getElementById("results");
+search.addEventListener("input", () => {
+  const q = search.value.trim().toLowerCase();
+  results.innerHTML = "";
+  if (q.length < 2) return;
+  const hits = parts.filter(x => sexOK(x)).filter(x => x.name.toLowerCase().includes(q) || [koEntry(x.name)?.ko, koEntry(x.name)?.old].some(t => t && t.replace(/ /g, "").includes(q.replace(/ /g, ""))));
+  for (const x of hits.slice(0, 40)) {
+    const li = document.createElement("li");
+    const k = koEntry(x.name);
+    li.textContent = `${displayName(x.name)}${k ? " · " + baseName(x.name) : ""} — ${x.layer.label}`;
+    li.onclick = () => {
+      x.mesh.visible = true;
+      const slider = rows.children[LAYERS.indexOf(x.layer)].querySelector("input");
+      if (layerState[x.layer.id].opacity < 0.3) { slider.value = 1; layerState[x.layer.id].opacity = 1; applyOpacity(x.layer.id); }
+      select(x.mesh);
+      results.innerHTML = "";
+      const c = new THREE.Box3().setFromObject(x.mesh).getCenter(new THREE.Vector3());
+      controls.target.copy(c);
+    };
+    results.appendChild(li);
+  }
+});
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
