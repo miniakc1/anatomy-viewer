@@ -57,6 +57,7 @@
   <div class="hint" style="text-align:right">불투명도</div>
   <div id="layerRows"></div>
   <label class="hint"><input type="checkbox" id="showFascia"> 근막·건막 보이기</label>
+  <label class="hint"><input type="checkbox" id="showDerm"> 피부분절(척수신경) 보기 <span class="tag" title="교과서 그림을 참고해 경계를 대략 나눈 근사 지도입니다">근사</span></label>
   <h2>부위별 보기</h2>
   <select id="region" aria-label="부위 선택"><option value="">몸 전체</option></select>
   <label class="hint" for="explode">분해(조립도)</label>
@@ -85,7 +86,7 @@
   설명문: Wikipedia (CC BY-SA 3.0), 한글 설명은 그 앞부분을 요약 번역 ·
   한글 용어: 구용어(한자어) 우선 표시, 신용어는 <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (CC0)와 자체 번역("번역" 표시) ·
   근육 부착부·뼈 표지점: Z-Anatomy ·
-  여성 생식기관·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female), 골반에 맞춰 크기·위치 조정 ·
+  질(해부학 그림 참고 근사 모형)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female), 골반에 맞춰 크기·위치 조정 ·
   변경: 웹용으로 메시 단순화·압축, 색상 재지정 · 개인 학습용
 </div>
 
@@ -370,6 +371,7 @@ function loadFemale(root, mats) {
     parts.push(x);
     g.add(o);
     o.visible = visOK(x);
+    if (file === "uterus") addVagina(o, root);
   });
 }
 // female breast (HRA, CC BY 4.0): sub-parts kept separate; each side is placed on the Z-Anatomy mammary region of the chest
@@ -415,10 +417,65 @@ function loadBreasts() {
   }, undefined, res));
   return Promise.all([one("l"), one("r")]);
 }
+// vagina: no open model exists, so it is modelled here after atlas drawings: a 7-9 cm fibromuscular tube, flattened front-to-back,
+// running up and back from the vestibule to the cervix, widest at the vault (fornices) around the cervix, with transverse rugae.
+function addVagina(uterus, root) {
+  root.updateMatrixWorld(true);
+  const pos = uterus.geometry.attributes.position, v = new THREE.Vector3(), cx = new THREE.Vector3(0, 9, 0);
+  for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(uterus.matrixWorld); if (v.y < cx.y) cx.copy(v); } // cervix tip = lowest point
+  const B = new THREE.Vector3(0, 0.80, 0.012); // vestibule: ~4.5 cm below and ~3 cm behind the lower pubic symphysis
+  let T = cx.clone().add(new THREE.Vector3(0, 0.012, -0.004)); // vault sits around and above the cervix tip
+  const len = T.distanceTo(B);
+  if (len < 0.06 || len > 0.11) T = B.clone().add(new THREE.Vector3(0, 0.07, -0.045)); // fallback: ~8 cm up and back
+  T.x = 0;
+  const C = B.clone().lerp(T, 0.5).add(new THREE.Vector3(0, 0, 0.006)); // gentle forward bow
+  const R = 40, S = 28, P = [], idx = [];
+  const at = t => new THREE.Vector3().copy(B).multiplyScalar((1 - t) ** 2).addScaledVector(C, 2 * t * (1 - t)).addScaledVector(T, t * t);
+  for (let i = 0; i <= R; i++) {
+    const t = i / R, c = at(t), tan = at(Math.min(t + 0.01, 1)).sub(at(Math.max(t - 0.01, 0))).normalize();
+    const side = new THREE.Vector3(1, 0, 0), front = new THREE.Vector3().crossVectors(side, tan).normalize();
+    const w = 0.011 + 0.010 * t * t + 0.004 * Math.sin(Math.PI * t);          // half-width: narrow introitus, wide vault
+    const d = 0.0055 + 0.0065 * t ** 3 + 0.0015 * Math.sin(Math.PI * t);     // half-depth: flattened, opens up at the fornices
+    const rug = 1 + 0.06 * Math.sin(t * Math.PI * 2 * 11) * Math.sin(Math.PI * Math.min(t * 1.4, 1)); // rugae, fading at the vault
+    for (let j = 0; j < S; j++) {
+      const a = (j / S) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      const r = 1 + (rug - 1) * Math.abs(sa); // folds on the front and back walls
+      P.push(...c.clone().addScaledVector(side, ca * w * (1 - 0.12 * sa * sa)).addScaledVector(front, sa * d * r).toArray());
+    }
+  }
+  for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) {
+    const a = i * S + j, b = i * S + (j + 1) % S, c2 = a + S, d2 = b + S;
+    idx.push(a, b, d2, a, d2, c2);
+  }
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+  geo.setIndex(idx); geo.computeVertexNormals(); addCavity(geo, 0.4);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xc9788c, roughness: 0.55, side: THREE.DoubleSide, vertexColors: true });
+  layerState.organs.mats.add(mat); applyOpacity("organs");
+  const o = new THREE.Mesh(geo, mat);
+  o.name = "Vagina";
+  o.userData = { base: mat, layer: "organs", group: "Female reproductive system (atlas-based model)" };
+  geo.computeBoundingBox();
+  const x = { mesh: o, layer: LAYERS.find(l => l.id === "organs"), name: o.name, group: o.userData.group, sex: "f", center: geo.boundingBox.getCenter(new THREE.Vector3()) };
+  parts.push(x);
+  layerState.organs.root.add(o);
+  o.visible = visOK(x);
+}
 function setSex(s) {
   sex = s;
   document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
   document.getElementById("sexF").setAttribute("aria-pressed", s === "f");
+  // the bladder comes from the male body and fills the space where the uterus lies; in female mode it is shrunk toward
+  // its front-lower corner so the uterus rests on top of it and the vagina runs behind it
+  for (const x of parts) if (x.name === "Urinary bladder") {
+    const u = x.mesh.userData;
+    if (!u.geoM) {
+      u.geoM = x.mesh.geometry;
+      x.mesh.geometry.computeBoundingBox();
+      const b = x.mesh.geometry.boundingBox, P = new THREE.Vector3(0, b.min.y, b.max.z);
+      u.geoF = u.geoM.clone().translate(-P.x, -P.y, -P.z).scale(0.7, 0.75, 0.62).translate(P.x, P.y, P.z);
+    }
+    x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
+  }
   refreshVis();
 }
 document.getElementById("sexM").onclick = () => setSex("m");
@@ -476,6 +533,9 @@ function select(mesh) {
     <div class="def">${defKo ? `${esc(defKo)} <span class="tag" title="Wikipedia 첫 부분을 요약 번역했습니다">번역</span>`
       : def ? esc(def) : '<span class="hint">설명 없음</span>'}</div>
     ${defKo && def ? `<details class="hint"><summary>영문 원문</summary>${esc(def)}</details>` : ""}`;
+  const dv = showDerm.checked && lastHit?.object === mesh && mesh.geometry.userData.derm?.[lastHit.face.a];
+  if (dv) selBox.insertAdjacentHTML("afterbegin", `<div class="name">피부분절 ${DERM_NAME(dv)} <span class="tag" title="근사 지도입니다">근사</span></div>
+    <div class="def">${esc(DERM_INFO(dv))}</div><hr style="border:0;border-top:1px solid var(--line)">`);
 }
 
 // click to select (ignore drags)
@@ -487,14 +547,17 @@ renderer.domElement.addEventListener("pointerup", e => {
   const p = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(p, camera);
   const targets = parts.filter(x => x.mesh.visible && layerState[x.layer.id].root.visible && layerState[x.layer.id].opacity > 0.3).map(x => x.mesh);
-  const hits = [...new Set(ray.intersectObjects(targets, false).map(h => h.object))];
+  const ints = ray.intersectObjects(targets, false);
+  const hits = [...new Set(ints.map(h => h.object))];
   // clicking the same spot again steps one structure deeper along the ray
   const again = lastClick && Math.hypot(e.clientX - lastClick[0], e.clientY - lastClick[1]) < 6;
   const i = again ? hits.indexOf(selected) + 1 : 0;
   lastClick = [e.clientX, e.clientY];
-  select(hits[i % Math.max(hits.length, 1)] || null);
+  const m = hits[i % Math.max(hits.length, 1)] || null;
+  lastHit = ints.find(h => h.object === m);
+  select(m);
 });
-let lastClick = null;
+let lastClick = null, lastHit = null;
 controls.addEventListener("change", () => lastClick = null);
 
 const hiddenStack = [];
@@ -574,6 +637,118 @@ function computeDepth() {
   }
   refreshVis();
 }
+
+// dermatomes (approximate): each skin vertex gets a spinal level from its skin region name and position.
+// Levels: 2-8 = C2-C8, 9-20 = T1-T12, 21-25 = L1-L5, 26-30 = S1-S5 (29 = S4-S5), 101-103 = trigeminal V1-V3.
+// shortcut: hand-tuned boundaries from textbook charts (Keegan/Foerster-style), not a measured dataset.
+const DERM_NAME = v => v > 100 ? "V" + (v - 100) : v <= 8 ? "C" + v : v <= 20 ? "T" + (v - 8) : v <= 25 ? "L" + (v - 20) : v === 29 ? "S4–S5" : "S" + (v - 25);
+const DERM_INFO = v => v > 100 ? `삼차신경 ${["", "안신경(V1)", "위턱신경(V2)", "아래턱신경(V3)"][v - 100]} 영역 — 얼굴은 척수신경이 아니라 뇌신경이 담당합니다.`
+  : `${DERM_NAME(v)} 척수신경의 감각 영역. 표지: ` + ({ 4: "어깨 위", 5: "위팔 바깥쪽", 6: "엄지·아래팔 바깥쪽", 7: "가운데손가락", 8: "새끼손가락·아래팔 안쪽", 9: "아래팔 안쪽 위", 10: "겨드랑이·위팔 안쪽", 12: "젖꼭지 높이", 18: "배꼽 높이", 21: "샅굴(서혜부)", 22: "넓적다리 앞 위", 23: "무릎 안쪽", 24: "안쪽 복사뼈·엄지발가락 안쪽", 25: "발등·종아리 바깥쪽", 26: "발 바깥쪽·발꿈치·새끼발가락", 27: "넓적다리 뒤", 28: "엉덩이 안쪽", 29: "항문 주위" }[v] || "몸통 띠 모양 영역");
+function dermColor(v) {
+  const hue = v > 100 ? 330 : v <= 8 ? 205 : v <= 20 ? 140 - (v - 9) * 8 : v <= 25 ? 12 + (v - 21) * 9 : 285 - (v - 26) * 12;
+  return new THREE.Color().setHSL(hue / 360, v > 100 ? 0.25 : 0.6, v % 2 ? 0.48 : 0.72);
+}
+const UL = /arm|elbow|cubital|forearm|wrist|radial foveola|palm|of hand|bicipital|deltoid|^nail plate$|^perionyx$/i;
+const LL = /thigh|knee|popliteal|leg|ankle|malleol|foot|sole|heel|hallucial|metatarsal|femoral triangle/i;
+function trunkLevel(y, z) {
+  const ye = y - 0.05 * Math.min(Math.max(-z / 0.12, 0), 1); // bands sit higher on the back than on the front
+  if (ye > 1.40) return 4;
+  const P = [[1.40, 9.5], [1.284, 12], [1.017, 18], [0.90, 20.5], [0.85, 21.4]];
+  for (let i = 1; i < P.length; i++) if (ye >= P[i][0]) return Math.round(P[i - 1][1] + (P[i][1] - P[i - 1][1]) * (P[i - 1][0] - ye) / (P[i - 1][0] - P[i][0]));
+  return 21;
+}
+function dermLevel(n, x, y, z, limb) {
+  const ax = Math.abs(x);
+  if (/anal region/i.test(n)) return 29;
+  if (/urogenital/i.test(n)) return z > 0.04 ? 21 : 28;
+  if (/gluteal/i.test(n)) return ax < 0.03 && y < 0.82 ? 29 : ax < 0.06 ? 28 : y > 0.93 ? 21 : y > 0.89 ? 22 : y > 0.85 ? 23 : 27;
+  if (/sacral region/i.test(n)) return y > 0.945 ? 26 : 27;
+  if (UL.test(n)) {
+    const m = ax - limb.u(y);
+    if (y > 1.40) return 4;
+    if (y > 1.10) return m > -0.004 ? 5 : y > 1.25 ? 10 : 9;
+    if (y > 0.86) return m > 0.008 ? 6 : m < -0.008 ? (y > 0.98 ? 9 : 8) : 7;
+    return m > 0.01 ? 6 : m < -0.008 ? 8 : 7;
+  }
+  if (/foot|sole|heel|hallucial|metatarsal|malleol|ankle|arch of/i.test(n)) {
+    if (/heel|lateral (border|malleolus|retromalleolar|part)/i.test(n)) return 26;
+    if (/medial|hallucial/i.test(n)) return 24;
+    return ax > (/digits|nail|perionyx/i.test(n) ? 0.125 : 0.105) ? 26 : 25;
+  }
+  if (LL.test(n)) {
+    const m = ax - limb.l(y), front = z > limb.lz(y);
+    if (y > 0.90) return trunkLevel(y, z);
+    if (y > 0.80) return front ? 21 : 28;
+    if (y > 0.62) return front ? 22 : 27;
+    if (y > 0.48) return front ? 23 : 27;
+    if (y > 0.38) return front ? (m < 0 ? 23 : 24) : 27;
+    if (m < -0.03) return 24;
+    return front ? (m < -0.01 ? 24 : 25) : (m < 0 && y > 0.22 ? 27 : 26);
+  }
+  // head and neck
+  if (/auricle|helix|antihelix|tragus|concha|scapha|fossa|eminentia|incisure|lobule|auricular/i.test(n)) return /^tragus|anterior notch/i.test(n) ? 103 : 3;
+  if (/occipital|mastoid/i.test(n)) return 2;
+  if (/hairs of head|parietal|frontal/i.test(n) && y > 1.60) return z > 0 ? 101 : 2;
+  if (/parotid/i.test(n)) return y < 1.53 && z < 0.02 ? 3 : 103;
+  if (/temporal region/i.test(n)) return z > 0.02 ? 102 : 103;
+  if (/neck|triangle|sternocleidomastoid|supraclavicular/i.test(n) && !/deltopectoral|auscultation/i.test(n)) return y > 1.465 ? 3 : 4;
+  if (y > 1.48 && Math.abs(z) < 0.2 && /region|eye|nasal|oral|lip|mouth|labial|philtrum|sulcus|eyebrow|eyelash/i.test(n)) return y > 1.60 ? 101 : y > 1.545 ? 102 : 103;
+  return trunkLevel(y, z);
+}
+const showDerm = document.getElementById("showDerm");
+let dermMat = null, dermLabels = [];
+function buildDerm() {
+  const skin = parts.filter(x => x.layer.id === "skin"), v = new THREE.Vector3();
+  // limb centre lines (1 cm bins over |x|, z), so medial/lateral follows each limb
+  const bins = (re, key) => { const a = {}; for (const x of skin) if (re.test(baseName(x.name))) { const pos = x.mesh.geometry.attributes.position; for (let i = 0; i < pos.count; i += 3) { v.fromBufferAttribute(pos, i).applyMatrix4(x.mesh.matrixWorld); const b = Math.round(v.y * 100); (a[b] ||= [0, 0, 0]); a[b][0] += Math.abs(v.x); a[b][1] += v.z; a[b][2]++; } } return y => { for (let d = 0; d < 6; d++) for (const b of [Math.round(y * 100) + d, Math.round(y * 100) - d]) if (a[b]) return a[b][key] / a[b][2]; return 0; }; };
+  const limb = { u: bins(UL, 0), uz: bins(UL, 1), l: bins(LL, 0), lz: bins(LL, 1) };
+  dermMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
+  layerState.skin.mats.add(dermMat);
+  const groups = {};
+  for (const x of skin) {
+    const geo = x.mesh.geometry, pos = geo.attributes.position, nor = geo.attributes.normal, n = baseName(x.name);
+    const lv = new Uint8Array(pos.count), col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(x.mesh.matrixWorld);
+      lv[i] = dermLevel(n, v.x, v.y, v.z, limb);
+      dermColor(lv[i]).toArray(col, i * 3);
+      if (i % 4) continue;
+      // front/back from position against the limb or trunk axis (some skin pieces have flipped normals)
+      const cz = UL.test(n) ? limb.uz(v.y) : LL.test(n) ? limb.lz(v.y) : 0, dz = v.z - cz;
+      if (Math.abs(dz) < 0.02) continue;
+      const k = lv[i] + (v.x < 0 ? "r" : "l") + (dz < 0 ? "b" : "f");
+      (groups[k] ||= []).push(v.clone());
+    }
+    geo.userData.derm = lv;
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  }
+  // one label per level, side and front/back, snapped to the skin point nearest the group's centre
+  for (const k in groups) {
+    const g = groups[k];
+    if (g.length < 25) continue;
+    const c = g.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(g.length);
+    const p = g.reduce((a, q) => q.distanceToSquared(c) < a.distanceToSquared(c) ? q : a);
+    const div = document.createElement("div");
+    div.className = "lbl"; div.style.pointerEvents = "none"; div.style.fontWeight = "600";
+    div.textContent = DERM_NAME(parseInt(k));
+    const o = new CSS2DObject(div); o.position.copy(p); o.visible = false;
+    o.userData.n = new THREE.Vector3(0, 0, k.endsWith("b") ? -1 : 1);
+    scene.add(o); dermLabels.push(o);
+  }
+}
+showDerm.onchange = () => {
+  if (!layerState.skin) return;
+  if (!dermMat) buildDerm();
+  const on = showDerm.checked;
+  for (const x of parts) if (x.layer.id === "skin") {
+    x.mesh.userData.skinBase ||= x.mesh.userData.base; // skin materials ignore the colour attribute, so it can stay
+    x.mesh.userData.base = on ? dermMat : x.mesh.userData.skinBase;
+    if (x.mesh !== selected) x.mesh.material = x.mesh.userData.base;
+  }
+  for (const o of dermLabels) o.visible = on;
+  const L = LAYERS.find(l => l.id === "skin"), sl = rowOf(L);
+  layerState.skin.opacity = on ? 1 : L.opacity; sl.value = layerState.skin.opacity; applyOpacity("skin");
+};
 
 // region view: isolate one body region and pull its parts apart like an assembly guide
 const S = n => new RegExp(n, "i");
@@ -687,7 +862,11 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight);
   labelRenderer.setSize(innerWidth, innerHeight);
 });
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); labelRenderer.render(scene, camera); });
+const toCam = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  // dermatome labels only on the side of the body facing the camera
+  if (showDerm.checked) for (const o of dermLabels) o.visible = toCam.subVectors(camera.position, o.position).dot(o.userData.n) > 0;
+  controls.update(); renderer.render(scene, camera); labelRenderer.render(scene, camera); });
 </script>
 </body>
 </html>
