@@ -30,6 +30,7 @@
   h2 { font-size:13px; margin:12px 0 6px; color:var(--muted); font-weight:600; }
   .row { display:grid; grid-template-columns:14px 1fr 90px; align-items:center; gap:8px; margin:6px 0; }
   .swatch { width:14px; height:14px; border-radius:3px; }
+  #brainKey { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; margin:6px 0; } #brainKey span { display:flex; align-items:center; gap:6px; } #brainKey i { flex:none; box-shadow:inset 0 0 0 1px var(--line); }
   input[type=range] { width:90px; }
   button[aria-pressed="true"] { background:#3b82f6; color:#fff; border-color:#3b82f6; }
   button { font:inherit; padding:5px 10px; border:1px solid var(--line); background:#f6f7f8; border-radius:6px; cursor:pointer; }
@@ -221,6 +222,24 @@ function addFibers(mat, amp, freq) {
   mat.customProgramCacheKey = () => "fiber" + amp + freq;
 }
 
+// brain parts by region: [label, colour, names]; the first match wins, so the order matters ("precuneus" before "cuneus", "Aqueduct of midbrain" before "midbrain",
+// "Medial occipitotemporal gyrus (Parahippocampal*)" before "hippocamp"). Nerves, tracts and the spinal cord match none
+const BRAIN = [
+  ["소뇌", 0x4fa3a5, /vermis|of cerebellum|cerebellar peduncle|quadrangular lobule|semilunar lobule|biventral lobule|gracile lobule|flocculus|culmen|declive|central lobule/i],
+  ["뇌실·맥락총", 0x3f7fd6, /ventricle|aqueduct|choroid plexus/i],
+  ["중뇌", 0xc2549d, /midbrain|colliculus|base of peduncle|red nucleus|interpeduncular|nucleus of (oculomotor|trochlear)/i],
+  ["교뇌", 0x8e5bb5, /^pons\b|nucleus of (abducens|facial)|superior salivatory/i],
+  ["연수", 0x5b62b8, /medulla oblongata|^olive|nucleus ambiguus|nucleus of (hypoglossal|solitary|vagus)|posterior nucleus of vagus|inferior salivatory|cochlear nucleus|vestibular nuclei/i],
+  ["간뇌(시상 등)", 0xd9483b, /^(hypo)?thalamus|stria medullaris|habenula|geniculate|mamillary|posterior commissure/i],
+  ["기저핵", 0xb5651d, /caudate|putamen|pallidus|lentiform/i],
+  ["뇌량·백질", 0xf1ece0, /corpus callosum|anterior commissure|telencephalon/i],
+  ["측두엽", 0x8fbf5a, /temporal (gyr|sulc|pole|plane)|occipitotemporal|collateral sulcus|lat_fis-post/i],
+  ["변연계", 0xe58fb1, /cingulate|hippocamp|amygdal|fornix|sept(al|um)|stria terminalis/i],
+  ["섬엽", 0x9c8f4a, /insula/i],
+  ["두정엽", 0xf0c94b, /postcentral|parietal lobule|intraparietal|subparietal|supramarginal|angular gyrus|precuneus|jensen/i],
+  ["후두엽", 0x7fb2e5, /occipital|cuneus|lingual gyrus|calcarine|lunate/i],
+  ["전두엽", 0xef9a5c, /front|straight gyrus|precentral|paracentral|central sulcus|orbital (gyr|sulc)|olfactory sulcus|lat_fis-ant/i],
+];
 // finer colours inside a layer, picked by structure name + collection
 function colorFor(layer, group, name) {
   const g = (group + " " + name).toLowerCase();
@@ -231,7 +250,11 @@ function colorFor(layer, group, name) {
     return shade(layer.color, name.toLowerCase()); // each bone a touch different, so contacts read
   }
   if (layer.id === "attach") return /\.o\d*[lr]?$/.test(name) ? 0xe0533d : 0x2f7fd0; // origin red, insertion blue
-  if (layer.id === "nerves") return /central|brain|cerebr/.test(g) ? 0xd9b8b0 : /sense|eye|ear/.test(g) ? 0x9db7c9 : layer.color;
+  if (layer.id === "nerves") {
+    const b = BRAIN.find(([, , re]) => re.test(name));
+    if (b) return shade(b[1], name.toLowerCase()); // gyri and nuclei of one region a touch different
+    return /central|cerebr/.test(g) ? 0xd9b8b0 : /sense|eye|ear/.test(g) ? 0x9db7c9 : layer.color;
+  }
   if (layer.id === "organs") {
     const n = name.toLowerCase();
     // lung lobes get clearly different shades so the fissures show (right: 3 lobes, left: 2)
@@ -323,6 +346,11 @@ rows.querySelector('input[aria-label="혈관 불투명도"]').parentElement.afte
 const vesselKind = vesselSel.querySelector("select");
 vesselKind.onchange = () => refreshVis();
 const vesselOK = x => x.layer.id !== "vessels" || !vesselKind.value || (HEART.test(x.name) && !/arter|vein|sinus|branch/i.test(x.name)) || (VEIN.test(x.name) ? "v" : "a") === vesselKind.value;
+// nerves: what the brain colours mean
+const brainKey = document.createElement("details");
+brainKey.className = "hint";
+brainKey.innerHTML = `<summary>뇌 색상 구분</summary><div id="brainKey">${BRAIN.map(([n, c]) => `<span><i class="swatch" style="background:#${c.toString(16).padStart(6, "0")}"></i>${n}</span>`).join("")}</div>`;
+document.getElementById("depth-nerves").parentElement.after(brainKey);
 const rowOf = L => rows.querySelector(`input[aria-label="${L.label} 불투명도"]`);
 
 function loadLayer(L, done, fail) {
