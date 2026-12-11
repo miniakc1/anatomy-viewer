@@ -16,7 +16,16 @@
   select { width:100%; font:inherit; padding:4px; border:1px solid var(--line); border-radius:6px; }
   .lbl { font-size:11px; background:rgba(255,255,255,.88); border:1px solid #c9ced5; border-radius:4px; padding:1px 5px; white-space:nowrap; cursor:pointer; color:#1d2126; }
   .lbl:hover { background:#dbe8fb; }
-  #info { top:12px; right:12px; width:320px; max-height:calc(100% - 70px); display:flex; flex-direction:column; }
+  #right { position:fixed; top:12px; right:12px; width:320px; max-height:calc(100% - 70px); overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .card h2 { margin:0 0 6px; }
+  .shot { position:relative; }
+  .shot canvas { display:block; width:100%; aspect-ratio:1; background:#000; border-radius:4px; }
+  .shot button { position:absolute; top:50%; transform:translateY(-50%); padding:6px 9px; background:rgba(255,255,255,.85); }
+  .shot .prev { left:4px; } .shot .next { right:4px; }
+  .cap { font-size:12px; color:var(--muted); margin-top:4px; }
+  #iso { display:block; width:100%; height:200px; }
+  #focus li { margin:2px 0; }
   h1 { font-size:15px; margin:0 0 10px; }
   h2 { font-size:13px; margin:12px 0 6px; color:var(--muted); font-weight:600; }
   .row { display:grid; grid-template-columns:14px 1fr 90px; align-items:center; gap:8px; margin:6px 0; }
@@ -27,16 +36,18 @@
   button:hover { background:#eceef1; }
   .btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
   #search { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; }
-  #results { flex-shrink:0; list-style:none; margin:6px 0 0; padding:0; max-height:180px; overflow:auto; }
+  #results { list-style:none; margin:6px 0 0; padding:0; max-height:120px; overflow:auto; }
   #results li { padding:4px 6px; border-radius:4px; cursor:pointer; }
   #results li:hover { background:#eef3fb; }
-  #sel { overflow:auto; }
   #sel .name { font-size:16px; font-weight:600; margin:4px 0; }
   #sel .en { color:var(--muted); margin-bottom:2px; }
   .tag { font-size:11px; font-weight:500; color:#8a5a00; background:#fff3d6; border:1px solid #f0d9a0; border-radius:4px; padding:0 5px; vertical-align:middle; }
   #sel .group { color:var(--muted); font-size:12px; }
-  #sel .def { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; }
+  #sel .def { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:8px; max-height:40vh; overflow:auto; }
+  #sel .def summary { cursor:pointer; color:var(--accent); white-space:normal; }
   #status { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  #nav { position:fixed; right:344px; bottom:64px; display:grid; grid-template-columns:repeat(3, 34px); gap:4px; padding:6px; background:rgba(255,255,255,.85); border:1px solid var(--line); border-radius:8px; user-select:none; touch-action:none; }
+  #nav button { padding:0; height:34px; }
   #credit { position:fixed; left:12px; right:12px; bottom:8px; font-size:11px; color:var(--muted); text-align:center; }
   #credit a { color:inherit; }
   .hint { color:var(--muted); font-size:12px; }
@@ -72,10 +83,39 @@
   <p class="hint">드래그: 회전 · 우클릭 드래그: 이동 · 휠: 확대<br>클릭: 부위 선택</p>
 </div>
 
-<div id="info" class="panel">
+<div id="right">
+<div id="info" class="card">
   <input id="search" type="search" placeholder="부위 검색 (예: 대퇴골, 넙다리뼈, femur)" autocomplete="off">
   <ul id="results"></ul>
   <div id="sel"><p class="hint">부위를 클릭하거나 검색하세요.</p></div>
+</div>
+<div id="imaging" hidden>
+  <div class="card"><h2>실제 모습 <span class="hint">(드래그: 회전)</span></h2><canvas id="iso"></canvas></div>
+  <div class="card"><h2>CT <span class="tag" title="3D 모델의 조직을 밀도값으로 칠한 모의 영상입니다">모의 영상</span></h2>
+    <div class="shot" data-mod="0"><canvas width="128" height="128"></canvas><button class="prev" aria-label="CT 이전 단면">◀</button><button class="next" aria-label="CT 다음 단면">▶</button></div><div class="cap"></div></div>
+  <div class="card"><h2>MRI (T2) <span class="tag" title="3D 모델의 조직을 T2 강조 신호로 칠한 모의 영상입니다">모의 영상</span></h2>
+    <div class="shot" data-mod="1"><canvas width="128" height="128"></canvas><button class="prev" aria-label="MRI 이전 단면">◀</button><button class="next" aria-label="MRI 다음 단면">▶</button></div><div class="cap"></div></div>
+</div>
+<div id="focus" class="card" hidden>
+  <h2>응급 심장초음파(FoCUS)에서 볼 것</h2>
+  <p class="hint">보는 창: 흉골옆 장축(PLAX) · 흉골옆 단축(PSAX) · 심첨 4방(A4C) · 명치밑(SubX) · 하대정맥(IVC)</p>
+  <ol>
+    <li><b>심낭 삼출</b>: 심장 둘레의 검은(무에코) 띠. 압전 소견은 이완기 우심실 허탈, 수축기 우심방 허탈, 하대정맥이 넓고 호흡 변동 없음. PLAX에서 하행대동맥 앞이면 심낭, 뒤면 흉막 삼출.</li>
+    <li><b>좌심실 수축</b>: 전반적 수축을 정상·감소·고도 감소로 눈대중 평가. 승모판 앞첨판–중격 거리(EPSS) 7 mm 초과면 박출률 저하 시사.</li>
+    <li><b>우심실 크기</b>: A4C에서 우심실이 좌심실 이상(비 &gt; 1)이면 확장. PSAX에서 중격이 평평한 D자 모양 → 폐색전증 등 급성 우심부전 의심.</li>
+    <li><b>하대정맥</b>: 지름 2.1 cm 이하이고 들숨에 50% 넘게 줄면 낮은 중심정맥압, 2.1 cm 초과에 50% 미만이면 높음 (수액 반응성 판단 보조).</li>
+    <li><b>대동맥 근부</b>: 4 cm 넘게 넓으면 대동맥 박리 의심.</li>
+    <li><b>심정지</b>: 심장 움직임 유무(진짜 무수축 vs 맥박 없는 전기활동), 압전·우심실 확장 같은 되돌릴 수 있는 원인. 가슴압박 중단은 10초 이내.</li>
+  </ol>
+  <p class="hint">학습용 요약이며 진단 지침이 아닙니다. 출처: ACEP·ASE 합의문(Labovitz 2010, JASE), ASE 집중심장초음파 권고(Spencer 2013), "5E" 접근(Hall 2015).</p>
+</div>
+</div>
+
+<div id="nav" role="group" aria-label="시점 이동">
+  <button data-pan="-1,1" aria-label="왼쪽 위로 이동">↖</button><button data-pan="0,1" aria-label="위로 이동">↑</button><button data-pan="1,1" aria-label="오른쪽 위로 이동">↗</button>
+  <button data-pan="-1,0" aria-label="왼쪽으로 이동">←</button><button data-home aria-label="시점 초기화" title="시점 초기화">⟳</button><button data-pan="1,0" aria-label="오른쪽으로 이동">→</button>
+  <button data-pan="-1,-1" aria-label="왼쪽 아래로 이동">↙</button><button data-pan="0,-1" aria-label="아래로 이동">↓</button><button data-pan="1,-1" aria-label="오른쪽 아래로 이동">↘</button>
+  <button data-zoom="0.85" aria-label="확대">＋</button><button data-orbit="1" aria-label="왼쪽으로 회전">⟲</button><button data-zoom="1.18" aria-label="축소">－</button>
 </div>
 
 <div id="status">모델 불러오는 중…</div>
@@ -83,7 +123,7 @@
 <div id="credit">
   모델: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0) ·
   원본: <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/" target="_blank" rel="noopener">BodyParts3D</a>, The Database Center for Life Science (CC BY-SA 2.1 JP) ·
-  설명문: Wikipedia (CC BY-SA 3.0), 한글 설명은 그 앞부분을 요약 번역 ·
+  설명문: Wikipedia (CC BY-SA 3.0) 도입부를 한국어로 번역 · CT·MRI: 3D 모델로 만든 모의 영상 ·
   한글 용어: 구용어(한자어) 우선 표시, 신용어는 <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (CC0)와 자체 번역("번역" 표시) ·
   근육 부착부·뼈 표지점: Z-Anatomy ·
   질(해부학 그림 참고 근사 모형)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female), 골반에 맞춰 크기·위치 조정 ·
@@ -250,8 +290,8 @@ function applyOpacity(id) {
   const st = layerState[id];
   st.root.visible = st.opacity > 0.01;
   for (const m of st.mats) {
-    m.opacity = st.opacity;
-    m.transparent = st.opacity < 0.99;
+    m.opacity = st.opacity * (m.userData.alpha ?? 1); // alpha: see-through peritoneal sheets
+    m.transparent = m.opacity < 0.99;
     m.depthWrite = !m.transparent;
   }
 }
@@ -307,15 +347,17 @@ for (const L of LAYERS) {
         const m = o.name.match(/^(.*)\.([oe])\d*([lr]?)$/);
         if (m) { o.name = m[1] + (m[3] ? "." + m[3] : ""); o.userData.kind = m[2]; }
       }
-      if (!mats.has(c)) {
+      const sheet = L.id === "organs" && /omentum|mesocolon|meso-appendix|mesentery/i.test(o.name), key = sheet ? c + "s" : c;
+      if (!mats.has(key)) {
         const mat = new THREE.MeshStandardMaterial({ color: c, roughness: c === TENDON || c === LIGAMENT ? 0.45 : 0.65, metalness: 0, side: THREE.DoubleSide, vertexColors: L.id in CAVITY });
         if (L.id === "muscles" && c !== 0xd8c7b8) addFibers(mat, c === TENDON ? 0.16 : 0.22, c === TENDON ? 5200 : 3600);
         if (c === LIGAMENT) addFibers(mat, 0.18, 4600);
-        mats.set(c, mat);
+        if (sheet) mat.userData.alpha = 0.35; // the apron-like sheets would otherwise hide the gut behind them
+        mats.set(key, mat);
       }
       if (L.id in CAVITY) addCavity(o.geometry, CAVITY[L.id]);
       if (L.id === "muscles" || c === LIGAMENT) fiberAxis(o.geometry);
-      o.material = mats.get(c);
+      o.material = mats.get(key);
       o.userData.base = o.material;
       o.userData.layer = L.id;
       o.geometry.computeBoundingBox();
@@ -409,6 +451,22 @@ function aboutCentre(meshes, ref, sc, mv) {
     .multiply(new THREE.Matrix4().makeScale(sc, sc, sc)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
   for (const m of meshes) { m.updateMatrixWorld(true); const W = m.matrixWorld; m.geometry.applyMatrix4(new THREE.Matrix4().copy(W).invert().multiply(M).multiply(W)); }
 }
+// abdominal organs are packed with no gaps in the source; each main organ is shrunk about its own centre so they read
+// apart, and thin parts lying on one (taeniae, omenta, liver segments, ...) move with the nearest main organ
+const ABD_MAIN = /^(Liver|Stomach|Spleen|Pancreas|Duodenum|Jejunum|Ileum|(Ascending|Transverse|Descending|Sigmoid) colon|Caecum|Vermiform appendix|Gallbladder|Kidney|Suprarenal gland|Urinary bladder|Rectum)(\.[lr])?$/;
+const ABD_RIDER = /segment of liver|^Mucosa of stomach|taenia|omentum|^Mesocolon|^Meso-appendix|^Renal pelvis|pancreatic duct/i;
+const ABD_SHRINK = 0.92;
+function shrinkAbdomen() {
+  const main = parts.filter(x => x.layer.id === "organs" && ABD_MAIN.test(x.name)), v = new THREE.Vector3();
+  const C = main.map(x => new THREE.Box3().setFromObject(x.mesh).getCenter(new THREE.Vector3()));
+  const S = main.map(x => { const p = x.mesh.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 150)), a = []; for (let i = 0; i < p.count; i += st) a.push(v.fromBufferAttribute(p, i).clone()); return a; });
+  const move = (x, pick) => { const p = x.mesh.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const c = C[pick(v)]; v.lerp(c, 1 - ABD_SHRINK); p.setXYZ(i, v.x, v.y, v.z); }
+    p.needsUpdate = true; x.mesh.geometry.computeBoundingBox(); x.mesh.geometry.computeBoundingSphere(); };
+  const nearest = q => { let b = 0, bd = Infinity; S.forEach((a, k) => { for (const s of a) { const d = s.distanceToSquared(q); if (d < bd) { bd = d; b = k; } } }); return b; };
+  for (const x of parts) if (x.layer.id === "organs" && ABD_RIDER.test(x.name)) move(x, nearest); // riders first, against the unshrunk organs
+  main.forEach((x, k) => move(x, () => k));
+}
 function fixOrgans() {
   const by = n => parts.find(x => x.layer.id === "organs" && x.name === n);
   for (const [n, sc, mv, riders] of ORGAN_FIX) { const x = by(n); if (x) aboutCentre([x.mesh, ...riders.map(by).filter(Boolean).map(r => r.mesh)], x.mesh, sc, mv); }
@@ -420,6 +478,7 @@ function fixOrgans() {
     for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(W); d.subVectors(v, Math.sign(v.x - (L.x + R.x) / 2) === Math.sign(L.x - R.x) ? L : R).normalize(); v.addScaledVector(d, 0.003).applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z); }
     pos.needsUpdate = true; m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
   }
+  shrinkAbdomen();
 }
 function loadBreasts() {
   const L = LAYERS.find(l => l.id === "organs"), mats = {};
@@ -670,6 +729,7 @@ function setSex(s) {
     x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
   }
   refreshVis();
+  if (selected) showImaging(selected); // slices include the other sex's organs
 }
 document.getElementById("sexM").onclick = () => setSex("m");
 document.getElementById("sexF").onclick = () => setSex("f");
@@ -689,11 +749,28 @@ function resetCamera() {
   controls.update();
 }
 document.getElementById("resetCam").onclick = resetCamera;
+// view buttons for touchpads: pan in 8 directions, zoom, turn; held buttons repeat
+function navStep(b) {
+  const d = b.dataset, off = camera.position.clone().sub(controls.target);
+  if (d.pan) {
+    const [x, y] = d.pan.split(",").map(Number), step = off.length() * 0.04;
+    const mv = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0).multiplyScalar(-x * step) // buttons move the body, so the camera goes the other way
+      .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1), -y * step);
+    camera.position.add(mv); controls.target.add(mv);
+  } else if (d.zoom) camera.position.copy(controls.target).addScaledVector(off, +d.zoom);
+  else if (d.orbit) camera.position.copy(controls.target).add(off.applyAxisAngle(camera.up, 0.12));
+  else resetCamera();
+}
+let navTimer = 0;
+for (const b of document.querySelectorAll("#nav button")) {
+  b.onpointerdown = () => { clearInterval(navTimer); navStep(b); if (b.dataset.home === undefined) navTimer = setInterval(navStep, 80, b); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearInterval(navTimer);
+  b.onclick = e => { if (!e.detail) navStep(b); }; // keyboard / screen reader (pointer presses were handled on pointerdown)
+}
 
 // names: "Femur.l" -> "넙다리뼈 (좌)"; ko entries: {ko, src: "wd" (Wikidata) | "tr" (unverified translation)}
-let defs = {}, defsKo = {}, ko = {};
-fetch("models/defs_ko.json").then(r => r.json()).then(d => defsKo = d).catch(() => {});
-fetch("models/definitions.json").then(r => r.json()).then(d => defs = d).catch(() => {});
+let defs = {}, ko = {};
+fetch("models/defs_ko_full.json").then(r => r.json()).then(d => defs = d).catch(() => {}); // Wikipedia lead, translated
 fetch("models/names_ko.json").then(r => r.json()).then(d => ko = d).catch(() => {});
 
 function baseName(n) { return n.replace(/\.(l|r)$/, ""); }
@@ -713,9 +790,10 @@ function select(mesh) {
   if (selected) selected.material = selected.userData.base;
   selected = mesh;
   hideBtn.disabled = !mesh;
+  showImaging(mesh);
   if (!mesh) { selBox.innerHTML = `<p class="hint">부위를 클릭하거나 검색하세요.</p>`; return; }
   mesh.material = highlight;
-  const def = defs[baseName(mesh.name)] || "", defKo = defsKo[baseName(mesh.name)] || "";
+  const def = defs[baseName(mesh.name)] || "";
   const layer = LAYERS.find(l => l.id === mesh.userData.layer);
   const k = koEntry(mesh.name);
   const tag = k && k.src === "tr" ? ` <span class="tag" title="공식 용어집 대조 전인 번역입니다">번역</span>` : "";
@@ -723,9 +801,7 @@ function select(mesh) {
     ${k && k.old && k.old !== k.ko ? `<div class="en">신용어: ${esc(k.ko)}</div>` : ""}
     ${k ? `<div class="en">${esc(baseName(mesh.name) + side(mesh.name))}</div>` : ""}
     <div class="group">${esc(layer.label)} · ${esc(mesh.userData.group || "")}</div>
-    <div class="def">${defKo ? `${esc(defKo)} <span class="tag" title="Wikipedia 첫 부분을 요약 번역했습니다">번역</span>`
-      : def ? esc(def) : '<span class="hint">설명 없음</span>'}</div>
-    ${defKo && def ? `<details class="hint"><summary>영문 원문</summary>${esc(def)}</details>` : ""}`;
+    ${def ? `<details class="def"><summary>자세히 보기 <span class="tag" title="Wikipedia 첫 부분을 번역했습니다">번역</span></summary>${esc(def)}</details>` : '<p class="hint">설명 없음</p>'}`;
   const dv = showDerm.checked && lastHit?.object === mesh && mesh.geometry.userData.derm?.[lastHit.face.a];
   if (dv) selBox.insertAdjacentHTML("afterbegin", `<div class="name">피부분절 ${DERM_NAME(dv)} <span class="tag" title="근사 지도입니다">근사</span></div>
     <div class="def">${esc(DERM_INFO(dv))}</div><hr style="border:0;border-top:1px solid var(--line)">`);
@@ -1067,15 +1143,121 @@ addEventListener("resize", () => {
 });
 const toCam = new THREE.Vector3();
 
+// ---- selected part: isolated 3D view and simulated CT / MRI slices through its centre ----
+// shortcut: images are painted from the 3D model's tissue classes (no real scan data); swap in real series if a licensed dataset is added
+const TISSUE = { // class: [CT grey, MRI T2 grey]
+  fat: [0.22, 0.85], muscle: [0.42, 0.28], bone: [0.95, 0.12], soft: [0.4, 0.35], lung: [0.04, 0.04], air: [0.02, 0.02],
+  liver: [0.52, 0.3], spleen: [0.48, 0.55], kidney: [0.5, 0.6], gut: [0.45, 0.42], fluid: [0.36, 0.95], blood: [0.5, 0.12],
+  heart: [0.5, 0.3], brain: [0.46, 0.5], csf: [0.33, 0.97], nerve: [0.44, 0.5], organ: [0.47, 0.45],
+};
+const ORDER = ["fat", "muscle", "organ", "liver", "spleen", "kidney", "gut", "fluid", "lung", "air", "soft", "blood", "heart", "nerve", "brain", "csf", "bone"]; // later paints over earlier
+const HEART = /^(left|right) (atrium|ventricle)$|papillary muscle|artery of heart|cardiac vein|coronary|valve|pericardium|myocardium/i;
+function tissue(x) {
+  const n = x.name, L = x.layer.id;
+  if (L === "skin") return /hair|eyelash|eyebrow/i.test(n) ? null : "fat";
+  if (L === "muscles") return "muscle";
+  if (L === "skeleton") return /cartilage|disc|ligament|menisc|membrane|symphysis/i.test(n) ? "soft" : "bone";
+  if (L === "vessels") return HEART.test(baseName(n)) ? "heart" : "blood";
+  if (L === "nerves") return /^(fourth|third|lateral) ventricle|aqueduct|cistern/i.test(n) ? "csf" : x.center.y > 1.5 && Math.abs(x.center.x) < 0.09 ? "brain" : "nerve";
+  if (L !== "organs" || /omentum|meso|taenia|pleura|peritoneum|mucosa/i.test(n)) return null; // thin sheets: invisible at this resolution
+  return /lobe of .* lung/i.test(n) ? "lung" : /bronch|trachea/i.test(n) ? "air" : /liver/i.test(n) ? "liver" : /spleen/i.test(n) ? "spleen"
+    : /kidney|renal/i.test(n) ? "kidney" : /bladder/i.test(n) ? "fluid"
+    : /stomach|duoden|jejun|ileum|colon|caecum|appendix|rectum|oesophag|esophag/i.test(n) ? "gut" : "organ";
+}
+// planes: 0 coronal (u=x, v=y), 1 sagittal (u=z, v=y), 2 axial (u=x, v=z, anterior up); u = image right as seen from the unmirrored side
+const AX = [[0, 1, 2], [2, 1, 0], [0, 2, 1]];
+const VIEWS = [["앞에서 본 관상면", 0, false], ["뒤에서 본 관상면", 0, true], ["왼쪽에서 본 시상면", 1, true],
+  ["오른쪽에서 본 시상면", 1, false], ["위에서 본 횡단면", 2, true], ["아래에서 본 횡단면(영상의학 표준)", 2, false]];
+const N = 128;
+function slice(plane, c, fov, sel) {
+  const [ua, va, wa] = AX[plane], w = c.getComponent(wa), u0 = c.getComponent(ua) - fov / 2, v0 = c.getComponent(va) - fov / 2, px = fov / N;
+  const lab = new Array(N * N).fill(null), mask = new Uint8Array(N * N), p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const segs = meshes => { // plane x triangles -> 2D segments [u1, v1, u2, v2, ...]
+    const out = [];
+    for (const m of meshes) {
+      const g = m.geometry, pos = g.attributes.position, ix = g.index ? g.index.array : null, n = ix ? ix.length : pos.count, id = m.matrixWorld.equals(IDENT);
+      for (let t = 0; t < n; t += 3) {
+        for (let k = 0; k < 3; k++) { p[k].fromBufferAttribute(pos, ix ? ix[t + k] : t + k); if (!id) p[k].applyMatrix4(m.matrixWorld); }
+        const d = p.map(q => q.getComponent(wa) - w);
+        if ((d[0] > 0) === (d[1] > 0) && (d[1] > 0) === (d[2] > 0)) continue;
+        for (let k = 0; k < 3; k++) { const a = p[k], b = p[(k + 1) % 3], da = d[k], db = d[(k + 1) % 3];
+          if ((da > 0) !== (db > 0)) { const f = da / (da - db); out.push(a.getComponent(ua) + f * (b.getComponent(ua) - a.getComponent(ua)), a.getComponent(va) + f * (b.getComponent(va) - a.getComponent(va))); } }
+      }
+    }
+    return out;
+  };
+  const fill = (s, put) => { // even-odd scanline fill of a closed outline
+    for (let j = 0; j < N; j++) {
+      const v = v0 + (j + 0.5) * px, xs = [];
+      for (let k = 0; k + 3 < s.length; k += 4) { const a = s[k + 1], b = s[k + 3]; if ((a <= v) !== (b <= v)) xs.push(s[k] + (v - a) / (b - a) * (s[k + 2] - s[k])); }
+      xs.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.ceil((xs[k] - u0) / px - 0.5)); i < N && u0 + (i + 0.5) * px < xs[k + 1]; i++) put(j * N + i);
+    }
+  };
+  const box = new THREE.Box3(), view = new THREE.Box3(), groups = {}; // view: the slice plane clipped to the field of view
+  view.min.setComponent(ua, u0).setComponent(va, v0).setComponent(wa, w);
+  view.max.setComponent(ua, u0 + fov).setComponent(va, v0 + fov).setComponent(wa, w);
+  for (const x of parts) {
+    if (!sexOK(x)) continue;
+    const t = tissue(x); if (!t) continue;
+    if (!box.setFromObject(x.mesh).intersectsBox(view)) continue;
+    (groups[t] ||= []).push(x.mesh);
+  }
+  for (const t of ORDER) if (groups[t]) {
+    if (t === "fat") fill(segs(groups[t]), i => lab[i] = t); // skin patches together form one closed outline
+    else for (const m of groups[t]) fill(segs([m]), i => lab[i] = t);
+  }
+  if (sel) fill(segs([sel]), i => mask[i] = 1);
+  return { lab, mask };
+}
+const IDENT = new THREE.Matrix4();
+const imaging = document.getElementById("imaging"), focusCard = document.getElementById("focus");
+const shots = [...document.querySelectorAll(".shot")].map(el => ({ el, mod: +el.dataset.mod, view: 0, cv: el.querySelector("canvas"), cap: el.parentElement.querySelector(".cap") }));
+let slices = null;
+function drawShot(s) {
+  if (!slices) return;
+  const [label, plane, mirror] = VIEWS[s.view], { lab, mask } = slices[plane], ctx = s.cv.getContext("2d"), img = ctx.createImageData(N, N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i, o = ((N - 1 - j) * N + (mirror ? N - 1 - i : i)) * 4; // row 0 is the bottom of the slice
+    const edge = mask[k] && (!i || !j || i === N - 1 || j === N - 1 || !mask[k - 1] || !mask[k + 1] || !mask[k - N] || !mask[k + N]);
+    const g = lab[k] ? Math.min(1, Math.max(0, TISSUE[lab[k]][s.mod] + (Math.random() - 0.5) * 0.05)) * 255 : 0;
+    img.data.set(edge ? [255, 200, 0, 255] : [g, g, g, 255], o);
+  }
+  ctx.putImageData(img, 0, 0);
+  s.cap.textContent = `${label} (${s.view + 1}/6) · 노란 선: 선택 부위`;
+}
+for (const s of shots) {
+  s.el.querySelector(".prev").onclick = () => { s.view = (s.view + 5) % 6; drawShot(s); };
+  s.el.querySelector(".next").onclick = () => { s.view = (s.view + 1) % 6; drawShot(s); };
+}
+// isolated 3D view
+const isoCv = document.getElementById("iso"), isoR = new THREE.WebGLRenderer({ canvas: isoCv, antialias: true, alpha: true });
+const isoScene = new THREE.Scene(), isoCam = new THREE.PerspectiveCamera(35, 1, 0.001, 10), isoCtl = new OrbitControls(isoCam, isoCv);
+isoScene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.6)); const isoSun = new THREE.DirectionalLight(0xffffff, 1.4); isoCam.add(isoSun); isoScene.add(isoCam);
+isoCtl.autoRotate = true; isoCtl.enablePan = false;
+let isoMesh = null;
+function showImaging(mesh) {
+  const x = mesh && parts.find(p => p.mesh === mesh);
+  focusCard.hidden = !(x && x.layer.id === "vessels" && HEART.test(baseName(x.name)));
+  imaging.hidden = !x || /skin|attach|landmarks/.test(x.layer.id);
+  if (isoMesh) { isoScene.remove(isoMesh); isoMesh.material.dispose(); isoMesh = null; }
+  slices = null;
+  if (imaging.hidden) return;
+  const base = mesh.userData.base;
+  isoMesh = new THREE.Mesh(mesh.geometry, new THREE.MeshStandardMaterial({ color: base.color, roughness: 0.6, side: THREE.DoubleSide, vertexColors: base.vertexColors }));
+  isoMesh.applyMatrix4(mesh.matrixWorld); isoScene.add(isoMesh);
+  const b = new THREE.Box3().setFromObject(isoMesh), c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2;
+  isoR.setSize(isoCv.clientWidth, 200, false); isoCam.aspect = isoCv.clientWidth / 200; isoCam.updateProjectionMatrix();
+  isoCtl.target.copy(c); isoCam.position.set(c.x, c.y, c.z + r * 3.8); isoCtl.update();
+  const fov = Math.min(0.5, Math.max(0.22, r * 2 * 2.2));
+  setTimeout(() => { if (isoMesh?.geometry !== mesh.geometry) return; slices = [0, 1, 2].map(pl => slice(pl, c, fov, mesh)); shots.forEach(drawShot); }, 0);
+}
+
 renderer.setAnimationLoop(() => {
   // dermatome labels only on the side of the body facing the camera
   if (showDerm.checked) for (const o of dermLabels) o.visible = toCam.subVectors(camera.position, o.position).dot(o.userData.n) > 0;
-  // whole-body view: keep the rotation pivot on the body's central vertical axis (panning moves it up/down only)
-  if (!region && home) {
-    const dx = home.center.x - controls.target.x, dz = home.center.z - controls.target.z;
-    if (dx || dz) { controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz; }
-  }
-  controls.update(); renderer.render(scene, camera); labelRenderer.render(scene, camera); });
+  controls.update(); renderer.render(scene, camera); labelRenderer.render(scene, camera);
+  if (isoMesh) { isoCtl.update(); isoR.render(isoScene, isoCam); } });
 </script>
 </body>
 </html>
