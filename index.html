@@ -330,7 +330,7 @@ for (const L of LAYERS) {
     loaded++;
     status.textContent = `모델 불러오는 중… ${loaded}/${LAYERS.length}`;
     if (L.id === "organs") loadFemale(root, mats);
-    if (loaded === LAYERS.length) { status.remove(); loadBreasts().finally(() => { computeDepth(); buildRegions(); }); }
+    if (loaded === LAYERS.length) { status.remove(); fixOrgans(); loadBreasts().finally(() => { computeDepth(); buildRegions(); }); }
   }, err => {
     console.error(err);
     status.textContent = `${L.label} 불러오기 실패: 로컬 서버로 열었는지 확인하세요.`;
@@ -339,7 +339,7 @@ for (const L of LAYERS) {
 
 // sex: Z-Anatomy is a male body; female reproductive organs come from the NIH Human Reference Atlas (Visible Human Female)
 let sex = "m";
-const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra|pubic hairs|urogenital region|external pudendal|genital branch of genitofemoral/i.test(n); // these meshes are shaped round the penis/scrotum; female mode uses the modelled vulva
+const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra|pubic hairs|urogenital region|external pudendal|genital branch of genitofemoral|hairs of head/i.test(n); // shaped round the penis/scrotum (female mode uses the modelled vulva); short male hair (female mode has long hair)
 const sexOK = x => (x.sex || (isMale(x.name) ? "m" : "")) === sex || !(x.sex || isMale(x.name));
 const FEMALE = [["uterus", "Uterus"], ["ovary_l", "Ovary.l"], ["ovary_r", "Ovary.r"], ["tube_l", "Uterine tube.l"], ["tube_r", "Uterine tube.r"]];
 function loadFemale(root, mats) {
@@ -381,6 +381,46 @@ const BREAST = {
   main_lactiferous_sinuses: ["Lactiferous sinuses", 0xc25468], suspensory_ligaments: ["Suspensory ligaments of breast", LIGAMENT],
 };
 const BREAST_RISE = 0.055, BREAST_APEX = []; // female breast projection in front of the male chest skin (m)
+// organ fit-up: the source organs were modelled separately, so some cut into each other or sit on the same surface
+// (z-fighting). Values were found by voxelising the organs (4 mm) and searching small moves/scales for the least overlap.
+// [name, scale about own centre, move (mm), parts that ride along]
+const ORGAN_FIX = [
+  ["Stomach", 0.95, [4, 0, 0], ["Mucosa of stomach"]], // was cutting ~9 cm3 into the liver's left lobe
+  ["Suprarenal gland.l", 0.95, [-4, 4, -4], []],        // into the spleen and kidney
+  ["Suprarenal gland.r", 1, [8, 0, 0], []],
+  ["Sigmoid colon", 0.95, [0, 0, -4], []],              // into the bladder
+];
+// inner copies drawn on (nearly) the same surface as their envelope: pulled in, or the envelope pushed out, by a few mm
+const ORGAN_SHELL = [
+  [/segment of liver/i, "Liver", 0.975],
+];
+// depth slider: a part enclosed by another is peeled after it
+const ORGAN_NEST = [
+  [/^Pleura$/, /lobe of (left|right) lung/i],
+  [/lobe of (left|right) lung/i, /(lobar|segmental|intermediate) bronchus/i], // not the main bronchi (outside the lung) or tracheobronchial nodes
+  [/^Liver$/, /segment of liver/i],
+  [/^Stomach$/, /^Mucosa of stomach/i],
+  [/^Kidney/, /^Renal pelvis/i],
+];
+function aboutCentre(meshes, ref, sc, mv) {
+  ref.updateMatrixWorld(true);
+  const c = new THREE.Box3().setFromObject(ref).getCenter(new THREE.Vector3());
+  const M = new THREE.Matrix4().makeTranslation(c.x + mv[0] / 1000, c.y + mv[1] / 1000, c.z + mv[2] / 1000)
+    .multiply(new THREE.Matrix4().makeScale(sc, sc, sc)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  for (const m of meshes) { m.updateMatrixWorld(true); const W = m.matrixWorld; m.geometry.applyMatrix4(new THREE.Matrix4().copy(W).invert().multiply(M).multiply(W)); }
+}
+function fixOrgans() {
+  const by = n => parts.find(x => x.layer.id === "organs" && x.name === n);
+  for (const [n, sc, mv, riders] of ORGAN_FIX) { const x = by(n); if (x) aboutCentre([x.mesh, ...riders.map(by).filter(Boolean).map(r => r.mesh)], x.mesh, sc, mv); }
+  for (const [re, env, sc] of ORGAN_SHELL) { const e = by(env); if (e) aboutCentre(parts.filter(x => x.layer.id === "organs" && re.test(x.name)).map(x => x.mesh), e.mesh, sc, [0, 0, 0]); }
+  // pleura: pushed 3 mm out from the centre of the lung on its side, so it no longer lies on the lung surface
+  const pl = by("Pleura"), lc = sd => { const b = new THREE.Box3(); for (const x of parts) if (x.layer.id === "organs" && new RegExp(`lobe of ${sd} lung`, "i").test(x.name)) b.expandByObject(x.mesh); return b.getCenter(new THREE.Vector3()); };
+  if (pl) {
+    const L = lc("left"), R = lc("right"), m = pl.mesh, W = m.matrixWorld, inv = W.clone().invert(), pos = m.geometry.attributes.position, v = new THREE.Vector3(), d = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(W); d.subVectors(v, Math.sign(v.x - (L.x + R.x) / 2) === Math.sign(L.x - R.x) ? L : R).normalize(); v.addScaledVector(d, 0.003).applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z); }
+    pos.needsUpdate = true; m.geometry.computeBoundingBox(); m.geometry.computeBoundingSphere();
+  }
+}
 function loadBreasts() {
   const L = LAYERS.find(l => l.id === "organs"), mats = {};
   const one = sd => new Promise(res => loader.load(`models/female/breast_${sd}.glb`, gltf => {
@@ -482,6 +522,7 @@ function addVagina(uterus, root) {
 // female skin: the Z-Anatomy skin is male, so in female mode a reshaped copy is shown: chest skin drawn over the breasts,
 // external genital skin flattened into the mons/vulva level, slightly fuller hips and buttocks.
 // shortcut: a morph of the male surface, not a scanned female body; swap in a real female skin model if one fitting this skeleton appears.
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function makeFemaleSkin() {
   const breasts = parts.filter(x => x.group === "Female breast (HRA)" && /adipose/i.test(x.name)).map(x => x.mesh);
   const bb = new THREE.Box3(); breasts.forEach(m => bb.expandByObject(m));
@@ -508,6 +549,12 @@ function makeFemaleSkin() {
         px *= 1 + 0.035 * b;
         if (pz < -0.02) pz -= 0.012 * b * Math.min(1, (-0.02 - pz) / 0.06);
       }
+      if (py > 1.43) { // face and neck: softer jaw, slimmer neck, lower brow ridge, fuller lips (the nose stays: its cartilage is right under the skin) (position-only, so seams stay shut)
+        const ax = Math.abs(px), wj = sstep(1.43, 1.50, py) * (1 - sstep(1.53, 1.58, py));
+        px *= 1 - 0.065 * wj * sstep(0.012, 0.045, ax);
+        if (pz > 0.06) pz -= 0.0035 * Math.exp(-(((py - 1.622) / 0.012) ** 2)) * (1 - sstep(0.04, 0.06, ax));
+        if (pz > 0.088) pz += 0.0015 * (1 - sstep(0.015, 0.028, ax)) * Math.exp(-(((py - 1.531) / 0.009) ** 2));
+      }
       if (px !== pos.getX(i) || py !== pos.getY(i) || pz !== pos.getZ(i)) { out[3 * i] = px; out[3 * i + 1] = py; out[3 * i + 2] = pz; moved = true; }
     }
     if (!moved) continue;
@@ -519,6 +566,7 @@ function makeFemaleSkin() {
     u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // clone() copied the male bounds: stale ones break picking/culling
   }
   makeVulva();
+  makeHair();
   setSex(sex);
 }
 // vulva (female only, skin layer): no open model fits this body, so it is modelled after atlas drawings as one surface from the
@@ -556,6 +604,51 @@ function makeVulva() {
   layerState.skin.root.add(o);
   o.visible = visOK(x);
 }
+// long hair (female only): one lofted sheet over the scalp and down to the shoulders. Its distance from the head comes from
+// rays cast at the head/neck skin from an axis inside the head, so it never cuts into the skin. Face and ears stay open in front.
+function makeHair() {
+  const C = new THREE.Vector3(0, 1.625, -0.012), NT = 96, NC = 18, NV = 22;
+  const Y0 = th => 1.415 + 0.05 * sstep(0.35, 0.9, Math.abs(Math.sin(th))); // longer at the back, ends above the shoulders at the sides
+  const tgt = parts.filter(x => x.layer.id === "skin" && !x.sex && !/eyelash|eyebrow|hairs of head/i.test(x.name) && new THREE.Box3().setFromObject(x.mesh).max.y > 1.36).map(x => x.mesh); // by bounds, so shoulder pieces centred lower still count
+  const ray = new THREE.Raycaster(), d = new THREE.Vector3(), o = new THREE.Vector3();
+  const reach = (from, dir) => { ray.set(from, dir); ray.far = 0.4; let r = 0; for (const h of ray.intersectObjects(tgt, false)) r = Math.max(r, h.distance); return r; }; // outermost hit
+  // hairline as an angle from the crown: low at the back, high over the forehead (th = 0 is the front)
+  const line = th => (THREE.MathUtils.degToRad(50) + THREE.MathUtils.degToRad(40) * sstep(0.35, 1.45, Math.abs(th)));
+  const P = [], ok = [], R = new Float32Array(NT + 1), stop = new Uint8Array(NT + 1), W0 = NT + 1;
+  for (let j = 0; j <= NC + NV; j++) for (let i = 0; i <= NT; i++) {
+    const th = (i / NT) * 2 * Math.PI - Math.PI, s = Math.sin(th), c = Math.cos(th), strand = 0.0012 * Math.sin(th * 46);
+    if (j <= NC) { // cap: crown down to the head's equator
+      const ph = (j / NC) * Math.PI / 2;
+      d.set(Math.sin(ph) * s, Math.cos(ph), Math.sin(ph) * c);
+      let r = reach(C, d); if (!r) r = j ? Math.hypot(P[P.length - 3 * W0] - C.x, P[P.length - 3 * W0 + 1] - C.y, P[P.length - 3 * W0 + 2] - C.z) - 0.014 : 0.1; // ray missed: reuse the row above
+      r += 0.008 + 0.006 * Math.sin(ph) + (j ? strand : 0); // some volume, most at the sides
+      if (j === NC) R[i] = r;
+      P.push(C.x + d.x * r, C.y + d.y * r, C.z + d.z * r);
+      ok.push(ph <= line(th) + 0.02 || Math.abs(th) > 1.25); // same width as the curtain, or a slit opens at the seam
+    } else { // curtain: falls from the equator, tapering a little, always 8 mm clear of neck and shoulders
+      const t = (j - NC) / NV, y = C.y + (Y0(th) - C.y) * t;
+      d.set(s, 0, c); o.set(C.x, y, C.z);
+      const need = reach(o, d) + 0.008, r = Math.max(R[i] * (1 - 0.1 * Math.sin(Math.PI / 2 * t)), need) + strand;
+      if (need > R[i] * 1.12) stop[i] = 1; // would have to flare out over the shoulder: the hair ends here
+      P.push(o.x + d.x * r, y - (j === NC + NV ? 0.01 * Math.sin(th * 7) ** 2 : 0), o.z + d.z * r);
+      ok.push(Math.abs(th) > 1.25 && !stop[i]);
+    }
+  }
+  const idx = [], W = NT + 1;
+  for (let j = 0; j < NC + NV; j++) for (let i = 0; i < NT; i++) {
+    const a = j * W + i, b = a + 1, c2 = a + W, e = c2 + 1;
+    if (ok[a] && ok[b] && ok[c2] && ok[e]) idx.push(a, b, c2, b, e, c2);
+  }
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+  geo.setIndex(idx); geo.computeVertexNormals(); geo.computeBoundingBox();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.75, side: THREE.DoubleSide });
+  layerState.skin.mats.add(mat); applyOpacity("skin"); // pick up the current skin opacity
+  const m = new THREE.Mesh(geo, mat);
+  m.name = "Hair of head (female)";
+  m.userData = { base: mat, layer: "skin", group: "Hair (modelled)" };
+  const L = LAYERS.find(l => l.id === "skin"), x = { mesh: m, layer: L, name: m.name, group: m.userData.group, sex: "f", center: geo.boundingBox.getCenter(new THREE.Vector3()) };
+  parts.push(x); layerState.skin.root.add(m); m.visible = visOK(x);
+}
 function setSex(s) {
   sex = s;
   document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
@@ -570,6 +663,9 @@ function setSex(s) {
       x.mesh.geometry.computeBoundingBox();
       const b = x.mesh.geometry.boundingBox, P = new THREE.Vector3(0, b.min.y, b.max.z);
       u.geoF = u.geoM.clone().translate(-P.x, -P.y, -P.z).scale(0.7, 0.75, 0.62).translate(P.x, P.y, P.z);
+      u.geoF.computeBoundingBox(); const C = u.geoF.boundingBox.getCenter(new THREE.Vector3()); // then clear of the vagina (voxel search)
+      u.geoF.translate(-C.x, -C.y, -C.z).scale(0.95, 0.95, 0.95).translate(C.x, C.y + 0.008, C.z + 0.004);
+      u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // the non-uniform scale left a loose sphere
     }
     x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
   }
@@ -730,6 +826,13 @@ function computeDepth() {
     // spread the slider evenly: replace raw ratios with their rank within the layer
     const ms = parts.filter(x => x.layer.id === id && x.depth !== undefined).sort((p, q) => p.depth - q.depth);
     ms.forEach((x, i) => x.depth = i / ms.length);
+    if (id === "organs") for (let pass = 0; pass < 3; pass++) for (const [outer, inner] of ORGAN_NEST) { // enclosed parts go after their envelope
+      const side = n => (n.match(/\.(l|r)$/) || [])[1];
+      for (const x of ms) if (inner.test(x.name) && !outer.test(x.name)) {
+        const o = ms.filter(y => outer.test(y.name) && (!side(x.name) || !side(y.name) || side(y.name) === side(x.name))); // same side only (kidney.l -> renal pelvis.l)
+        if (o.length) x.depth = Math.max(x.depth, Math.min(1, Math.max(...o.map(y => y.depth)) + 0.5 / ms.length));
+      }
+    }
     DEPTH[id].input.disabled = false;
   }
   refreshVis();

@@ -16,7 +16,7 @@
 | 여성 생식기관 | [NIH Human Reference Atlas](https://humanatlas.io/3d-reference-library) (Visible Human Female) | CC BY 4.0 |
 | 여성 유방(유선엽·유관·쿠퍼인대 등) | [NIH Human Reference Atlas](https://3d.nih.gov/entries/3DPX-020977) (Visible Human Female) | CC BY 4.0 |
 | 근육 부착부·뼈 표지점 | Z-Anatomy | CC BY-SA 4.0 |
-| 질·외음부(근사 모형), 여성 체형 피부(남성 피부를 변형), 피부분절(근사 지도) | 이 프로젝트에서 해부학 그림을 참고해 직접 만든 근사치 (정확한 해부 자료가 아님) | CC BY-SA 4.0 |
+| 질·외음부(근사 모형), 여성 체형 피부·얼굴(남성 피부를 변형)·긴 머리, 장기 겹침 보정(위치·크기 소폭 조정), 피부분절(근사 지도) | 이 프로젝트에서 해부학 그림을 참고해 직접 만든 근사치 (정확한 해부 자료가 아님) | CC BY-SA 4.0 |
 | 영문 설명 | Wikipedia | CC BY-SA 3.0 |
 | 한글 신용어 일부 | [Wikidata](https://www.wikidata.org/) | CC0 |
 
