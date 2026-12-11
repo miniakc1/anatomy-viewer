@@ -516,6 +516,7 @@ function makeFemaleSkin() {
     u.geoF = geo.clone();
     u.geoF.setAttribute("position", new THREE.BufferAttribute(out, 3));
     u.geoF.computeVertexNormals();
+    u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // clone() copied the male bounds: stale ones break picking/culling
   }
   makeVulva();
   setSex(sex);
@@ -528,7 +529,9 @@ function makeVulva() {
   const NU = 36, NV = 40, P = [], idx = [], X = new THREE.Vector3(1, 0, 0);
   for (let j = 0; j <= NV; j++) {
     const t = j / NV, c = at(t), tan = at(Math.min(t + 0.01, 1)).sub(at(Math.max(t - 0.01, 0))).normalize();
-    const nrm = new THREE.Vector3().crossVectors(X, tan).normalize(); // outward (forward/down)
+    const nrm = new THREE.Vector3().crossVectors(tan, X).normalize(); // outward (forward/down): tan runs top->bottom
+    // the terms below are applied INWARD (the shape was tuned by eye that way): "ridge"/"mons" recess bands so the labia
+    // majora and mons read as the rims between them, and "tuck" raises the lateral edges to meet the thigh skin
     const w = 0.046 - 0.02 * t;                                        // covers the whole urogenital skin area; narrower toward the perineum
     for (let i = 0; i <= NU; i++) {
       const u = i / NU * 2 - 1, au = Math.abs(u);
@@ -536,7 +539,7 @@ function makeVulva() {
       const mons = 0.012 * Math.exp(-((t / 0.22) ** 2)) * (1 - au * au);                                            // mons pubis
       const cleft = -0.005 * Math.exp(-((u / 0.06) ** 2)) * Math.min(1, Math.max(0, (t - 0.25) / 0.1)) * Math.min(1, (1 - t) / 0.15); // pudendal cleft
       const tuck = -0.022 * (Math.max(0, au - 0.65) / 0.35) ** 1.5;                                                  // edges go under the thigh skin
-      const p = c.clone().addScaledVector(X, u * w).addScaledVector(nrm, ridge + mons + cleft + tuck);
+      const p = c.clone().addScaledVector(X, u * w).addScaledVector(nrm, -(ridge + mons + cleft + tuck));
       P.push(p.x, p.y, p.z);
     }
   }
@@ -800,7 +803,7 @@ function buildDerm() {
   layerState.skin.mats.add(dermMat);
   const groups = {};
   for (const x of skin) {
-    const geo = x.mesh.geometry, pos = geo.attributes.position, nor = geo.attributes.normal, n = baseName(x.name);
+    const geo = x.mesh.geometry, pos = (x.mesh.userData.geoM || geo).attributes.position, n = baseName(x.name); // classify on the male surface so both sexes share one map
     const lv = new Uint8Array(pos.count), col = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i).applyMatrix4(x.mesh.matrixWorld);
