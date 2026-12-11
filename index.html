@@ -123,7 +123,7 @@
   설명문: Wikipedia (CC BY-SA 3.0) 도입부를 한국어로 번역 ·
   한글 용어: 구용어(한자어) 우선 표시, 신용어는 <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (CC0)와 자체 번역("번역" 표시) ·
   근육 부착부·뼈 표지점: Z-Anatomy ·
-  질(해부학 그림 참고 근사 모형)·여성 골반·얼굴(남성 모델 변형 근사)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female), 골반에 맞춰 크기·위치 조정 ·
+  질(해부학 그림 참고 근사 모형)·여성 골반·얼굴(남성 모델 변형 근사)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·방광·골반 결장·직장·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female 등), 골반에 맞춰 크기·위치·모양 조정 ·
   변경: 웹용으로 메시 단순화·압축, 색상 재지정 · 개인 학습용
 </div>
 
@@ -377,7 +377,7 @@ for (const L of LAYERS) {
     if (L.id === "skeleton") resetCamera();
     loaded++;
     status.textContent = `모델 불러오는 중… ${loaded}/${LAYERS.length}`;
-    if (L.id === "organs") loadFemale(root, mats);
+    if (L.id === "organs") loadFemale(root);
     if (loaded === LAYERS.length) { status.remove(); fixOrgans(); loadBreasts().finally(() => { computeDepth(); buildRegions(); keepOffline(); }); }
   }, err => {
     console.error(err);
@@ -399,42 +399,60 @@ const installBtn = document.getElementById("install");
 addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; installBtn.hidden = false; });
 installBtn.onclick = () => { installEvt?.prompt(); installBtn.hidden = true; };
 
-// sex: Z-Anatomy is a male body; female reproductive organs come from the NIH Human Reference Atlas (Visible Human Female)
+// sex: Z-Anatomy is a male body; in female mode the pelvic organs (reproductive organs, bladder, pelvic colon, rectum) come
+// from the NIH Human Reference Atlas as one set laid out in one female body, so they fit one another
 let sex = "m";
 const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra|pubic hairs|urogenital region|external pudendal|genital branch of genitofemoral|hairs of head/i.test(n); // shaped round the penis/scrotum (female mode uses the modelled vulva); short male hair (female mode has long hair)
 const sexOK = x => (x.sex || (isMale(x.name) ? "m" : "")) === sex || !(x.sex || isMale(x.name));
-const FEMALE = [["uterus", "Uterus"], ["ovary_l", "Ovary.l"], ["ovary_r", "Ovary.r"], ["tube_l", "Uterine tube.l"], ["tube_r", "Uterine tube.r"]];
-function loadFemale(root, mats) {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xd98ca0, roughness: 0.65, side: THREE.DoubleSide });
-  layerState.organs.mats.add(mat);
-  applyOpacity("organs");
-  // HRA pelvis box (VH female) fitted onto the Z-Anatomy hip bones + sacrum box, per axis
-  const g = new THREE.Group();
-  g.scale.set(0.8502, 1.0141, 0.8289);
-  g.position.set(0.00723, 0.865, 0.03591); // nudged up/back: the male bladder fills the box fit
+// [file, [[sub-mesh name pattern, part name, keep below HRA y], ...]]: HRA sub-meshes matching a pattern are merged into one
+// part (one click selects the whole organ); names follow Z-Anatomy, so Korean names, colours and organ groups carry over
+const FEMALE = [["uterus", [[/./, "Uterus"]]], ["ovary_l", [[/./, "Ovary.l"]]], ["ovary_r", [[/./, "Ovary.r"]]], ["tube_l", [[/./, "Uterine tube.l"]]], ["tube_r", [[/./, "Uterine tube.r"]]],
+  ["bladder", [[/./, "Urinary bladder"]]],
+  // only the pelvic colon: the HRA upper abdomen does not fit the male kidneys, liver and spleen. The male descending colon is
+  // cut at the pelvic brim (clipBelow) and the HRA one carries on from there into the pelvis
+  ["large_intestine", [[/descending/i, "Descending colon", 0.095], [/sigmoid/i, "Sigmoid colon"], [/rectum/i, "Rectum"]]],
+];
+// the male parts these replace
+const MALE_PELVIS = /^(urinary bladder|sigmoid colon|rectum)$/i;
+let femaleReady; // the female body is built once these organs are in (press() needs them)
+function loadFemale(root) {
+  const L = LAYERS.find(l => l.id === "organs"), mats = {};
+  // HRA (VH female) -> this body. x: the HRA hip width fitted onto these hip bones. y-z: the HRA promontory, symphysis and
+  // coccyx tip (centroid P) onto this pelvis's (Q), tilted 12 deg and scaled per axis: the values a voxel search gave for the
+  // least overlap with the sacrum, abdominal wall and iliac vessels (a box fit left the rectum 2 cm inside the sacrum)
+  const g = new THREE.Group(), th = 12 * Math.PI / 180, c = Math.cos(th), s = Math.sin(th), sy = 0.9, sz = 0.83, P = [0.04433, -0.08833], Q = [0.88733, -0.02133];
+  g.matrixAutoUpdate = false;
+  g.matrix.set(0.8502, 0, 0, 0.00723, 0, sy * c, sy * s, Q[0] - sy * (c * P[0] + s * P[1]), 0, -sz * s, sz * c, Q[1] - sz * (c * P[1] - s * P[0]), 0, 0, 0, 1);
   root.add(g);
-  for (const [file, name] of FEMALE) loader.load(`models/female/${file}.glb`, gltf => {
-    // HRA organs come in several sub-meshes; merge them so one click selects the whole organ
+  g.updateMatrixWorld(true);
+  femaleReady = Promise.all(FEMALE.map(([file, list]) => new Promise(done => loader.load(`models/female/${file}.glb`, gltf => {
     gltf.scene.updateMatrixWorld(true);
-    const geos = [];
-    gltf.scene.traverse(o => {
-      if (!o.isMesh) return;
-      const geo = new THREE.BufferGeometry().setAttribute("position", o.geometry.attributes.position);
-      if (o.geometry.index) geo.setIndex(o.geometry.index);
-      geos.push(geo.applyMatrix4(o.matrixWorld).toNonIndexed());
-    });
-    const o = new THREE.Mesh(mergeGeometries(geos), mat);
-    o.geometry.computeVertexNormals();
-    o.name = name;
-    o.userData = { base: mat, layer: "organs", group: "Female reproductive system (HRA)" };
-    o.geometry.computeBoundingBox();
-    const x = { mesh: o, layer: LAYERS.find(l => l.id === "organs"), name, group: o.userData.group, sex: "f", fixed: true,
-      center: o.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(g.matrixWorld) };
-    parts.push(x);
-    g.add(o);
-    o.visible = visOK(x);
-    if (file === "uterus") addVagina(o, root);
-  });
+    for (const [re, name, maxY = Infinity] of list) {
+      const geos = [];
+      gltf.scene.traverse(o => {
+        if (!o.isMesh || !re.test(o.name)) return;
+        const geo = new THREE.BufferGeometry().setAttribute("position", o.geometry.attributes.position);
+        if (o.geometry.index) geo.setIndex(o.geometry.index);
+        geos.push(keepTris(geo.applyMatrix4(o.matrixWorld).toNonIndexed(), (a, b, c) => a.y + b.y + c.y < 3 * maxY));
+      });
+      if (!geos.length) continue;
+      const col = colorFor(L, "", name);
+      if (!mats[col]) { mats[col] = new THREE.MeshStandardMaterial({ color: col, roughness: 0.65, side: THREE.DoubleSide }); layerState.organs.mats.add(mats[col]); applyOpacity("organs"); }
+      const o = new THREE.Mesh(mergeGeometries(geos), mats[col]);
+      o.geometry.computeVertexNormals();
+      o.name = name;
+      o.userData = { base: o.material, layer: "organs", group: "Female pelvic organs (HRA)" };
+      o.geometry.computeBoundingBox();
+      const x = { mesh: o, layer: L, name, group: o.userData.group, sex: "f", fixed: true,
+        center: o.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(g.matrixWorld) };
+      for (const y of parts) if (y.layer === L && !y.sex && y.name === name && MALE_PELVIS.test(name)) y.sex = "m"; // only once the female one is in
+      parts.push(x);
+      g.add(o);
+      o.visible = visOK(x);
+      if (name === "Uterus") addVagina(o, root);
+    }
+    done();
+  }, undefined, done))));
 }
 // female breast (HRA, CC BY 4.0): sub-parts kept separate; each side is placed on the Z-Anatomy mammary region of the chest
 const BREAST = {
@@ -477,18 +495,18 @@ const ABD_MAIN = /^(Liver|Stomach|Spleen|Pancreas|Duodenum|Jejunum|Ileum|(Ascend
 const ABD_RIDER = /segment of liver|^Mucosa of stomach|taenia|omentum|^Mesocolon|^Meso-appendix|^Renal pelvis|pancreatic duct/i;
 const ABD_SHRINK = 0.92;
 function shrinkAbdomen() {
-  const main = parts.filter(x => x.layer.id === "organs" && ABD_MAIN.test(x.name)), v = new THREE.Vector3();
+  const main = parts.filter(x => x.layer.id === "organs" && x.sex !== "f" && ABD_MAIN.test(x.name)), v = new THREE.Vector3();
   const C = main.map(x => new THREE.Box3().setFromObject(x.mesh).getCenter(new THREE.Vector3()));
   const S = main.map(x => { const p = x.mesh.geometry.attributes.position, st = Math.max(1, Math.floor(p.count / 150)), a = []; for (let i = 0; i < p.count; i += st) a.push(v.fromBufferAttribute(p, i).clone()); return a; });
   const move = (x, pick) => { const p = x.mesh.geometry.attributes.position;
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const c = C[pick(v)]; v.lerp(c, 1 - ABD_SHRINK); p.setXYZ(i, v.x, v.y, v.z); }
     p.needsUpdate = true; x.mesh.geometry.computeBoundingBox(); x.mesh.geometry.computeBoundingSphere(); };
   const nearest = q => { let b = 0, bd = Infinity; S.forEach((a, k) => { for (const s of a) { const d = s.distanceToSquared(q); if (d < bd) { bd = d; b = k; } } }); return b; };
-  for (const x of parts) if (x.layer.id === "organs" && ABD_RIDER.test(x.name)) move(x, nearest); // riders first, against the unshrunk organs
+  for (const x of parts) if (x.layer.id === "organs" && x.sex !== "f" && ABD_RIDER.test(x.name)) move(x, nearest); // riders first, against the unshrunk organs
   main.forEach((x, k) => move(x, () => k));
 }
 function fixOrgans() {
-  const by = n => parts.find(x => x.layer.id === "organs" && x.name === n);
+  const by = n => parts.find(x => x.layer.id === "organs" && x.sex !== "f" && x.name === n);
   for (const [n, sc, mv, riders] of ORGAN_FIX) { const x = by(n); if (x) aboutCentre([x.mesh, ...riders.map(by).filter(Boolean).map(r => r.mesh)], x.mesh, sc, mv); }
   for (const [re, env, sc] of ORGAN_SHELL) { const e = by(env); if (e) aboutCentre(parts.filter(x => x.layer.id === "organs" && re.test(x.name)).map(x => x.mesh), e.mesh, sc, [0, 0, 0]); }
   // pleura: pushed 3 mm out from the centre of the lung on its side, so it no longer lies on the lung surface
@@ -553,7 +571,7 @@ function loadBreasts() {
     applyOpacity("organs");
     res();
   }, undefined, res));
-  return Promise.all([one("l"), one("r")]).then(makeFemaleBody);
+  return Promise.all([one("l"), one("r"), femaleReady]).then(makeFemaleBody);
 }
 // vagina: no open model exists, so it is modelled here after atlas drawings: a 7-9 cm fibromuscular tube, flattened front-to-back,
 // running up and back from the vestibule to the cervix, widest at the vault (fornices) around the cervix, with transverse rugae.
@@ -631,7 +649,7 @@ function makeFemaleBody() {
   const ray = new THREE.Raycaster(), v = new THREE.Vector3(), dn = new THREE.Vector3(0, 0, -1);
   scene.updateMatrixWorld(true);
   for (const x of parts) {
-    if (x.name === "Urinary bladder" || x.group === "Female breast (HRA)") continue; // bladder: own female shape in setSex; breasts were fitted to the female skin already
+    if (x.sex === "m" || x.group === "Female breast (HRA)") continue; // male-only parts are hidden in female mode; breasts were fitted to the female skin already
     const lid = x.layer.id, skin = lid === "skin", W = x.mesh.matrixWorld, inv = W.clone().invert();
     if (lid === "landmarks") { // points, not meshes: move the point
       v.copy(x.mesh.position); bodyWarp(v);
@@ -672,30 +690,74 @@ function makeFemaleBody() {
     u.geoF.computeVertexNormals();
     u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // clone() copied the male bounds: stale ones break picking/culling
   }
-  for (const [a, b] of [["Descending colon", "Uterus"], ["Sigmoid colon", "Uterus"], ["Psoas major.r", "Ovary.r"]]) dent(a, b);
+  clipBelow("Descending colon", 0.945); // the HRA descending colon takes over below the pelvic brim (its HRA y 0.095 lands here)
+  for (const [a, b, d, r] of PRESS) press(femalePart(a), femalePart(b), new THREE.Vector3(...d), r);
   makeVulva();
   makeHair();
   setSex(sex);
 }
-// the male colon (and right psoas) run where the uterus and ovary lie: in female mode a is pushed out of an ellipsoid
-// round b (its box), smoothly, so long low-poly faces move too: radius q < 1.7 maps to 1.15..1.7 (b dents a, as organs do)
-function dent(a, b) {
-  const A = parts.find(x => x.name === a)?.mesh, B = parts.find(x => x.name === b)?.mesh;
+// the HRA pelvic organs come from another body: where they still run into this one's psoas, iliac vessels and small gut
+// (voxel overlap in female mode), b presses a aside along d. The male jejunum is coarse, so it gets a wider reach and two passes
+const PRESS = [["Descending colon", "Psoas major.l", [-1, 0, 0]], ["Descending colon", "External iliac vein.l", [-1, 0, 0]],
+  ["Sigmoid colon", "External iliac vein.r", [1, 0, 0]], ["Ovary.r", "External iliac artery.r", [1, 0, 0]],
+  ...[1, 2].flatMap(() => [["Jejunum", "Descending colon", [0, 1, 0], 0.025], ["Jejunum", "Sigmoid colon", [0, 1, 0], 0.025]])];
+const femalePart = n => parts.find(x => x.name === n && x.sex === "f") || parts.find(x => x.name === n && !x.sex);
+// female mode: the vertices of A inside B move along d until clear of B (plus 2 mm), and their neighbours within r follow
+// smoothly, so the surface bends instead of tearing. The female organs (HRA, vagina) are double-walled: wall pairs < 2.5 mm count as one
+function press(A, B, d, r = 0.015) {
   if (!A || !B) return;
-  const u = A.userData;
-  if (!u.geoF) { u.geoM = A.geometry; u.geoF = A.geometry.clone(); }
-  B.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromBufferAttribute((B.userData.geoF || B.geometry).attributes.position).applyMatrix4(B.matrixWorld), c = box.getCenter(new THREE.Vector3()), h = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
-  const pos = u.geoF.attributes.position, W = A.matrixWorld, inv = W.clone().invert(), v = new THREE.Vector3(), e = new THREE.Vector3();
+  const u = A.mesh.userData;
+  if (!u.geoF) { u.geoM = A.mesh.geometry; u.geoF = u.geoM.clone(); }
+  const geo = u.geoF;
+  const BG = B.mesh.userData.geoF || B.mesh.geometry, hollow = B.sex === "f";
+  const tmp = new THREE.Mesh(BG, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  tmp.matrixAutoUpdate = false; tmp.matrixWorld.copy(B.mesh.matrixWorld);
+  BG.computeBoundingBox(); BG.computeBoundingSphere();
+  const box = BG.boundingBox.clone().applyMatrix4(B.mesh.matrixWorld), W = A.mesh.matrixWorld, inv = W.clone().invert();
+  const pos = geo.attributes.position, ray = new THREE.Raycaster(), v = new THREE.Vector3(), hits = [];
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).applyMatrix4(W);
-    e.subVectors(v, c).divide(h);
-    const q = e.length();
-    if (q >= 1.7 || q < 1e-6) continue;
-    v.copy(c).add(e.multiplyScalar((1.15 + q * 0.55 / 1.7) / q).multiply(h)).applyMatrix4(inv);
-    pos.setXYZ(i, v.x, v.y, v.z);
+    if (!box.containsPoint(v)) continue;
+    ray.set(v, d);
+    let h = ray.intersectObject(tmp, false).map(x => x.distance);
+    if (hollow) h = h.filter((x, j) => j === h.length - 1 || h[j + 1] - x > 0.0025); // keep the outer face of each wall
+    if (h.length % 2) hits.push([v.clone(), h[h.length - 1] + 0.002]); // clear of all of B along d (the sacrum has a canal)
   }
-  pos.needsUpdate = true; u.geoF.computeVertexNormals(); u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere();
+  if (!hits.length) return;
+  const near = box.expandByScalar(r);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(W);
+    if (!near.containsPoint(v)) continue;
+    let s = 0;
+    for (const [p, m] of hits) { const t = v.distanceTo(p) / r; if (t < 1) s = Math.max(s, m * (1 - t * t) ** 2); }
+    if (s) { v.addScaledVector(d, s).applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z); }
+  }
+  pos.needsUpdate = true; geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();
+}
+// non-indexed geometry with only the triangles that pass keep(a, b, c) (vertices in the geometry's own space); every
+// attribute is kept (the organ materials read vertex colours)
+function keepTris(geo, keep) {
+  const p = geo.attributes.position, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), tris = [];
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+    if (keep(a, b, c)) tris.push(i);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [k, at] of Object.entries(geo.attributes)) {
+    const n = at.itemSize, arr = new at.array.constructor(tris.length * 3 * n);
+    tris.forEach((i, t) => arr.set(at.array.subarray(i * n, (i + 3) * n), t * 3 * n));
+    out.setAttribute(k, new THREE.BufferAttribute(arr, n, at.normalized));
+  }
+  return out;
+}
+// female mode: drop the triangles of male part a that lie below world height y
+function clipBelow(a, y) {
+  const A = parts.find(x => x.name === a && x.sex !== "f")?.mesh;
+  if (!A) return;
+  const u = A.userData, W = A.matrixWorld, w = new THREE.Vector3(), ly = v => w.copy(v).applyMatrix4(W).y;
+  u.geoM ||= A.geometry;
+  u.geoF = keepTris((u.geoF || A.geometry).toNonIndexed(), (p, q, r) => ly(p) + ly(q) + ly(r) >= 3 * y);
+  u.geoF.computeVertexNormals(); u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere();
 }
 // vulva (female only, skin layer): no open model fits this body, so it is modelled after atlas drawings as one surface from the
 // mons pubis down to the perineum: two labia majora ridges either side of the pudendal cleft, edges tucked under the thigh skin
@@ -789,28 +851,13 @@ function setSex(s) {
   sex = s;
   document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
   document.getElementById("sexF").setAttribute("aria-pressed", s === "f");
-  // the bladder comes from the male body and fills the space where the uterus lies; in female mode it is shrunk toward
-  // its front-lower corner so the uterus rests on top of it and the vagina runs behind it
   for (const x of parts) {
     const u = x.mesh.userData;
-    if (u.geoF && x.name !== "Urinary bladder") x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
+    if (u.geoF) x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
     if (u.posF) x.mesh.position.copy(s === "f" ? u.posF : u.posM);
   }
-  for (const x of parts) if (x.name === "Urinary bladder") {
-    const u = x.mesh.userData;
-    if (!u.geoM) {
-      u.geoM = x.mesh.geometry;
-      x.mesh.geometry.computeBoundingBox();
-      const b = x.mesh.geometry.boundingBox, P = new THREE.Vector3(0, b.min.y, b.max.z);
-      u.geoF = u.geoM.clone().translate(-P.x, -P.y, -P.z).scale(0.7, 0.75, 0.62).translate(P.x, P.y, P.z);
-      u.geoF.computeBoundingBox(); const C = u.geoF.boundingBox.getCenter(new THREE.Vector3()); // then clear of the vagina (voxel search)
-      u.geoF.translate(-C.x, -C.y, -C.z).scale(0.95, 0.95, 0.95).translate(C.x, C.y + 0.008, C.z + 0.004);
-      u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // the non-uniform scale left a loose sphere
-    }
-    x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
-  }
   refreshVis();
-  if (selected) select(selected, selGroup && groupOf(selected)); // the bladder's shape and the group members change with sex
+  if (selected) select(selected, selGroup && groupOf(selected)); // the group members change with sex
 }
 document.getElementById("sexM").onclick = () => setSex("m");
 document.getElementById("sexF").onclick = () => setSex("f");
