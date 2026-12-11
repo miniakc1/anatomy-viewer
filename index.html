@@ -339,7 +339,7 @@ for (const L of LAYERS) {
 
 // sex: Z-Anatomy is a male body; female reproductive organs come from the NIH Human Reference Atlas (Visible Human Female)
 let sex = "m";
-const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra/i.test(n);
+const isMale = n => /prostat|testis|testicul|penis|scrot|seminal|deferen|epididym|ejacul|bulbour|spermatic|cremaster|urethra|pubic hairs|urogenital region|external pudendal|genital branch of genitofemoral/i.test(n); // these meshes are shaped round the penis/scrotum; female mode uses the modelled vulva
 const sexOK = x => (x.sex || (isMale(x.name) ? "m" : "")) === sex || !(x.sex || isMale(x.name));
 const FEMALE = [["uterus", "Uterus"], ["ovary_l", "Ovary.l"], ["ovary_r", "Ovary.r"], ["tube_l", "Uterine tube.l"], ["tube_r", "Uterine tube.r"]];
 function loadFemale(root, mats) {
@@ -380,22 +380,41 @@ const BREAST = {
   areola: ["Areola", 0xbb6e60], mammary_lobes: ["Lobes of mammary gland", 0xe39aa8], main_lactiferous_ducts: ["Lactiferous ducts", 0xd26a7c],
   main_lactiferous_sinuses: ["Lactiferous sinuses", 0xc25468], suspensory_ligaments: ["Suspensory ligaments of breast", LIGAMENT],
 };
+const BREAST_RISE = 0.055, BREAST_APEX = []; // female breast projection in front of the male chest skin (m)
 function loadBreasts() {
   const L = LAYERS.find(l => l.id === "organs"), mats = {};
   const one = sd => new Promise(res => loader.load(`models/female/breast_${sd}.glb`, gltf => {
     const region = parts.find(x => x.layer.id === "skin" && x.name === `Mammary region.${sd}`);
     gltf.scene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(gltf.scene), shift = new THREE.Vector3();
+    // fit: nipple on the mammary region's centre, and the gland's depth squeezed so its front matches the skin mound
+    // made in makeFemaleSkin (apex BREAST_RISE in front of the male chest skin, back ~3.5 cm behind that skin)
+    let nip = box.getCenter(new THREE.Vector3()), sz = 1, nz = 0;
+    gltf.scene.traverse(o => { if (o.isMesh && /nipple/i.test(o.name)) nip = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()); });
     if (region) {
-      const c = region.center, bc = box.getCenter(new THREE.Vector3());
-      shift.set(c.x - bc.x, c.y - bc.y, c.z - 0.015 - box.min.z); // posterior face just behind the chest surface, on pectoralis major
+      const c = region.center;
+      shift.set(c.x - nip.x, c.y + 0.012 - nip.y, 0);
+      const hit = new THREE.Raycaster(new THREE.Vector3(c.x, c.y + 0.012, 1), new THREE.Vector3(0, 0, -1)).intersectObject(region.mesh, false)[0];
+      const zs = hit ? hit.point.z : c.z;
+      nz = zs + BREAST_RISE - 0.001;
+      sz = (BREAST_RISE + 0.035) / (nip.z - box.min.z);
+      BREAST_APEX.push(new THREE.Vector3(c.x, c.y + 0.012, zs));
     }
     gltf.scene.traverse(o => {
       if (!o.isMesh) return;
       const key = Object.keys(BREAST).find(k => o.name.toLowerCase().includes(k));
       if (!key) return;
       const [name, color] = BREAST[key];
-      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld).translate(shift.x, shift.y, shift.z);
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld).translate(-nip.x, -nip.y, -nip.z).scale(0.75, 0.72, sz).translate(nip.x + shift.x, nip.y + shift.y, nz); // HRA gland is taller than this chest: fit it inside the mound
+      { // the gland's upper (axillary-tail) part reaches the clavicle on this chest: pull it down toward the nipple
+        const p = geo.attributes.position, ny = nip.y + shift.y;
+        for (let i = 0; i < p.count; i++) if (p.getY(i) > ny) p.setY(i, ny + (p.getY(i) - ny) * 0.75);
+      }
+      if (key === "fat") { // keep the fat a few mm inside the skin mound on its sides as well
+        const c = new THREE.Vector3(nip.x + shift.x, nip.y + shift.y, nz - 0.03);
+        geo.translate(-c.x, -c.y, -c.z).scale(0.92, 0.92, 0.92).translate(c.x, c.y, c.z);
+      }
+      geo.computeVertexNormals();
       addCavity(geo, CAVITY.organs);
       if (color === LIGAMENT) fiberAxis(geo);
       if (!mats[color]) {
@@ -415,7 +434,7 @@ function loadBreasts() {
     applyOpacity("organs");
     res();
   }, undefined, res));
-  return Promise.all([one("l"), one("r")]);
+  return Promise.all([one("l"), one("r")]).then(makeFemaleSkin);
 }
 // vagina: no open model exists, so it is modelled here after atlas drawings: a 7-9 cm fibromuscular tube, flattened front-to-back,
 // running up and back from the vestibule to the cervix, widest at the vault (fornices) around the cervix, with transverse rugae.
@@ -460,12 +479,87 @@ function addVagina(uterus, root) {
   layerState.organs.root.add(o);
   o.visible = visOK(x);
 }
+// female skin: the Z-Anatomy skin is male, so in female mode a reshaped copy is shown: chest skin drawn over the breasts,
+// external genital skin flattened into the mons/vulva level, slightly fuller hips and buttocks.
+// shortcut: a morph of the male surface, not a scanned female body; swap in a real female skin model if one fitting this skeleton appears.
+function makeFemaleSkin() {
+  const breasts = parts.filter(x => x.group === "Female breast (HRA)" && /adipose/i.test(x.name)).map(x => x.mesh);
+  const bb = new THREE.Box3(); breasts.forEach(m => bb.expandByObject(m));
+  const ray = new THREE.Raycaster(), v = new THREE.Vector3(), dn = new THREE.Vector3(0, 0, -1);
+  for (const x of parts) if (x.layer.id === "skin") {
+    const n = baseName(x.name), arm = UL.test(n), geo = x.mesh.geometry, pos = geo.attributes.position;
+    const out = pos.array.slice(); let moved = false;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i); // skin meshes sit at the origin, so local = world
+      let { x: px, y: py, z: pz } = v;
+      for (const N of BREAST_APEX) { // arm skin too: neighbouring parts must move together or the seams open // breast mound: dome around the nipple, longer slope above, rounder lower pole
+        const dx = px - N.x, dy = py - N.y, ry = dy > 0 ? 0.13 : 0.065, q = (dx / 0.075) ** 2 + (dy / ry) ** 2;
+        if (q >= 1 || pz < N.z - 0.09) continue;
+        const h = BREAST_RISE * (dy > 0 ? (1 - q) ** 1.15 : (1 - q) ** 1.6); // fuller upper slope covers the gland's top edge
+        pz += h; px += Math.sign(N.x) * 0.25 * h; py -= 0.12 * h; // slight outward and downward set
+      }
+      if (!arm && breasts.length && pz > -0.03 && px > bb.min.x - 0.01 && px < bb.max.x + 0.01 && py > bb.min.y - 0.01 && py < bb.max.y + 0.01) {
+        ray.set(new THREE.Vector3(px, py, 1), dn);
+        const h = ray.intersectObjects(breasts, false)[0];
+        if (h && h.point.z + 0.005 > pz && Math.abs(px) < 0.18) pz = h.point.z + 0.005; // clear margin, or depth precision lets the fat flicker through
+      }
+      if (!arm && py > 0.70 && py < 1.02) { // hips/buttocks: up to +3.5% width and a little more behind, peaking at hip level
+        const b = Math.exp(-(((py - 0.86) / 0.08) ** 2));
+        px *= 1 + 0.035 * b;
+        if (pz < -0.02) pz -= 0.012 * b * Math.min(1, (-0.02 - pz) / 0.06);
+      }
+      if (px !== pos.getX(i) || py !== pos.getY(i) || pz !== pos.getZ(i)) { out[3 * i] = px; out[3 * i + 1] = py; out[3 * i + 2] = pz; moved = true; }
+    }
+    if (!moved) continue;
+    const u = x.mesh.userData;
+    u.geoM = geo;
+    u.geoF = geo.clone();
+    u.geoF.setAttribute("position", new THREE.BufferAttribute(out, 3));
+    u.geoF.computeVertexNormals();
+  }
+  makeVulva();
+  setSex(sex);
+}
+// vulva (female only, skin layer): no open model fits this body, so it is modelled after atlas drawings as one surface from the
+// mons pubis down to the perineum: two labia majora ridges either side of the pudendal cleft, edges tucked under the thigh skin
+function makeVulva() {
+  const T = new THREE.Vector3(0, 0.848, 0.068), M = new THREE.Vector3(0, 0.79, 0.042), B = new THREE.Vector3(0, 0.745, -0.02);
+  const at = t => new THREE.Vector3().copy(T).multiplyScalar((1 - t) ** 2).addScaledVector(M, 2 * t * (1 - t)).addScaledVector(B, t * t);
+  const NU = 36, NV = 40, P = [], idx = [], X = new THREE.Vector3(1, 0, 0);
+  for (let j = 0; j <= NV; j++) {
+    const t = j / NV, c = at(t), tan = at(Math.min(t + 0.01, 1)).sub(at(Math.max(t - 0.01, 0))).normalize();
+    const nrm = new THREE.Vector3().crossVectors(X, tan).normalize(); // outward (forward/down)
+    const w = 0.046 - 0.02 * t;                                        // covers the whole urogenital skin area; narrower toward the perineum
+    for (let i = 0; i <= NU; i++) {
+      const u = i / NU * 2 - 1, au = Math.abs(u);
+      const ridge = 0.007 * Math.exp(-(((au - 0.3) / 0.2) ** 2)) * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.15) / 0.75))); // labia majora
+      const mons = 0.012 * Math.exp(-((t / 0.22) ** 2)) * (1 - au * au);                                            // mons pubis
+      const cleft = -0.005 * Math.exp(-((u / 0.06) ** 2)) * Math.min(1, Math.max(0, (t - 0.25) / 0.1)) * Math.min(1, (1 - t) / 0.15); // pudendal cleft
+      const tuck = -0.022 * (Math.max(0, au - 0.65) / 0.35) ** 1.5;                                                  // edges go under the thigh skin
+      const p = c.clone().addScaledVector(X, u * w).addScaledVector(nrm, ridge + mons + cleft + tuck);
+      P.push(p.x, p.y, p.z);
+    }
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const ref = parts.find(x => x.name === "Hypogastric region.l"); // a skin material that stays visible in female mode
+  const o = new THREE.Mesh(geo, ref ? ref.mesh.userData.base : undefined);
+  o.name = "Vulva";
+  o.userData = { base: o.material, layer: "skin", group: "Female external genitalia (atlas-based model)" };
+  geo.computeBoundingBox();
+  const L = LAYERS.find(l => l.id === "skin"), x = { mesh: o, layer: L, name: o.name, group: o.userData.group, sex: "f", center: geo.boundingBox.getCenter(new THREE.Vector3()) };
+  parts.push(x);
+  layerState.skin.root.add(o);
+  o.visible = visOK(x);
+}
 function setSex(s) {
   sex = s;
   document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
   document.getElementById("sexF").setAttribute("aria-pressed", s === "f");
   // the bladder comes from the male body and fills the space where the uterus lies; in female mode it is shrunk toward
   // its front-lower corner so the uterus rests on top of it and the vagina runs behind it
+  for (const x of parts) if (x.mesh.userData.geoF && x.name !== "Urinary bladder") x.mesh.geometry = s === "f" ? x.mesh.userData.geoF : x.mesh.userData.geoM;
   for (const x of parts) if (x.name === "Urinary bladder") {
     const u = x.mesh.userData;
     if (!u.geoM) {
@@ -719,8 +813,8 @@ function buildDerm() {
       const k = lv[i] + (v.x < 0 ? "r" : "l") + (dz < 0 ? "b" : "f");
       (groups[k] ||= []).push(v.clone());
     }
-    geo.userData.derm = lv;
-    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    const ca = new THREE.BufferAttribute(col, 3);
+    for (const g of new Set([geo, x.mesh.userData.geoM, x.mesh.userData.geoF])) if (g) { g.userData.derm = lv; g.setAttribute("color", ca); }
   }
   // one label per level, side and front/back, snapped to the skin point nearest the group's centre
   for (const k in groups) {
@@ -866,6 +960,7 @@ addEventListener("resize", () => {
   labelRenderer.setSize(innerWidth, innerHeight);
 });
 const toCam = new THREE.Vector3();
+
 renderer.setAnimationLoop(() => {
   // dermatome labels only on the side of the body facing the camera
   if (showDerm.checked) for (const o of dermLabels) o.visible = toCam.subVectors(camera.position, o.position).dot(o.userData.n) > 0;
