@@ -488,10 +488,10 @@ function resetCamera() {
   const box = new THREE.Box3().setFromObject(st.root);
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  home = { center, dist: size.y * 1.9 };
+  home ||= { center, dist: size.y * 1.9 }; // first call fixes the body axis (later calls may see exploded parts)
   // glTF is +Y up, anterior faces -Y in Blender -> +Z in glTF
-  camera.position.set(center.x, center.y, center.z + home.dist);
-  controls.target.copy(center);
+  camera.position.set(home.center.x, home.center.y, home.center.z + home.dist);
+  controls.target.copy(home.center);
   sun.position.set(center.x + 1, center.y + 2, center.z + 3);
   controls.update();
 }
@@ -849,8 +849,11 @@ search.addEventListener("input", () => {
       const box = new THREE.Box3().setFromObject(x.mesh), c = box.getCenter(new THREE.Vector3());
       // keep the viewing direction, move close enough that the part fills the view
       const dist = Math.max(box.getSize(new THREE.Vector3()).length() * 2.5, 0.35);
-      camera.position.copy(c).add(camera.position.clone().sub(controls.target).setLength(dist));
-      controls.target.copy(c);
+      // pivot stays on the body's vertical axis: look at the part's height, from far enough out along the current direction
+      const t = region ? c : new THREE.Vector3(home.center.x, c.y, home.center.z);
+      const dir = camera.position.clone().sub(controls.target); // read before moving the camera
+      camera.position.copy(t).add(dir.setLength(dist + Math.hypot(c.x - t.x, c.z - t.z)));
+      controls.target.copy(t);
     };
     results.appendChild(li);
   }
@@ -866,6 +869,11 @@ const toCam = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   // dermatome labels only on the side of the body facing the camera
   if (showDerm.checked) for (const o of dermLabels) o.visible = toCam.subVectors(camera.position, o.position).dot(o.userData.n) > 0;
+  // whole-body view: keep the rotation pivot on the body's central vertical axis (panning moves it up/down only)
+  if (!region && home) {
+    const dx = home.center.x - controls.target.x, dz = home.center.z - controls.target.z;
+    if (dx || dz) { controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz; }
+  }
   controls.update(); renderer.render(scene, camera); labelRenderer.render(scene, camera); });
 </script>
 </body>
