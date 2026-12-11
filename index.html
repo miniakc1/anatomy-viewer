@@ -52,6 +52,29 @@
   #credit { position:fixed; left:12px; right:12px; bottom:8px; font-size:11px; color:var(--muted); text-align:center; }
   #credit a { color:inherit; }
   .hint { color:var(--muted); font-size:12px; }
+  .phone { display:none; }
+  /* phones and upright tablets: the model fills the screen; layers and credits open from buttons, the selected part sits in a sheet (below, or right when lying down) */
+  @media (max-width:840px), (max-height:500px) {
+    .phone { display:revert; }
+    button { min-height:40px; }
+    #menuBtn, #creditBtn { position:fixed; left:8px; z-index:3; }
+    button.phone[aria-expanded="true"] { background:var(--accent); color:#fff; }
+    #menuBtn { top:8px; height:44px; width:72px; }
+    #creditBtn { bottom:8px; }
+    #nav, #layers, #credit { display:none; }
+    #menuBtn[aria-expanded="true"] ~ #layers, #creditBtn[aria-expanded="true"] ~ #credit { display:block; }
+    #layers { top:60px; left:8px; width:min(300px, calc(100% - 16px)); max-height:calc(100% - 116px); z-index:2; }
+    #credit { left:8px; right:8px; bottom:56px; max-height:50%; overflow:auto; text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; z-index:3; }
+    #search { position:fixed; top:8px; left:88px; width:calc(100% - 96px); height:44px; }
+    #search, select { font-size:16px; } /* below 16px iOS zooms the page in on focus */
+    #results { position:fixed; top:56px; left:88px; right:8px; max-height:40%; background:var(--panel); border:1px solid var(--line); border-radius:6px; z-index:3; }
+    #results:empty { display:none; }
+    #results li { padding:10px; }
+    #sel > .hint:only-child { margin:0; }
+    #right { top:auto; bottom:56px; left:8px; right:8px; width:auto; max-height:32%; }
+  }
+  /* lying down; min-width: an upright phone with its keyboard open is short too */
+  @media (min-width:500px) and (max-height:500px) { #right { top:60px; left:auto; width:260px; max-height:none; } #search, #results { left:auto; right:8px; width:260px; } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -63,6 +86,8 @@
 <body>
 <div id="view"></div>
 
+<button id="menuBtn" class="phone" aria-expanded="false" aria-controls="layers">레이어</button>
+<button id="creditBtn" class="phone" aria-expanded="false" aria-controls="credit">출처</button>
 <div id="layers" class="panel">
   <h1>레이어</h1>
   <div class="btns" role="group" aria-label="성별"><button id="sexM" aria-pressed="true">남성</button><button id="sexF" aria-pressed="false">여성</button></div>
@@ -82,7 +107,7 @@
     <button id="install" hidden>앱으로 설치</button>
   </div>
   <div class="hint">같은 곳을 다시 클릭: 한 층 아래 선택<br>더블클릭: 장기 전체 선택 (예: 대장)<br>H: 선택 숨기기 · Z: 되돌리기</div>
-  <p class="hint">드래그: 회전 · 우클릭 드래그: 이동 · 휠: 확대<br>클릭: 부위 선택</p>
+  <p class="hint">드래그: 회전 · 우클릭 드래그: 이동 · 휠: 확대<br>클릭: 부위 선택<span class="phone"><br>휴대폰 — 한 손가락: 회전 · 두 손가락: 확대·이동 · 톡 누르기: 선택</span></p>
 </div>
 
 <div id="right">
@@ -1032,9 +1057,10 @@ renderer.domElement.addEventListener("dblclick", e => {
   if (m) { lastClick = null; select(m, groupOf(m)); } // no group: the part in front, not the one the second click stepped to
 });
 let down = null;
-renderer.domElement.addEventListener("pointerdown", e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener("pointerdown", e => down = e.isPrimary ? [e.clientX, e.clientY] : null); // a second finger is a pinch, not a tap
 renderer.domElement.addEventListener("pointerup", e => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
+  const slop = e.pointerType === "touch" ? 10 : 4; // a fingertip rolls a little
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > slop || e.button !== 0) return;
   const ints = pick(e);
   const hits = [...new Set(ints.map(h => h.object))];
   // clicking the same spot again steps one structure deeper along the ray
@@ -1323,9 +1349,15 @@ function updateLabels() {
   }
 }
 
+// phones: the layer panel and the credits open from buttons, one at a time (CSS does the showing)
+const phoneBtns = document.querySelectorAll("button.phone");
+const openPhone = btn => phoneBtns.forEach(b => b.setAttribute("aria-expanded", b === btn && b.getAttribute("aria-expanded") !== "true"));
+for (const b of phoneBtns) b.onclick = () => openPhone(b);
+
 // search
 const search = document.getElementById("search");
 const results = document.getElementById("results");
+search.addEventListener("focus", () => openPhone(null)); // the results drop down where the panel is
 search.addEventListener("input", () => {
   const q = search.value.trim().toLowerCase();
   results.innerHTML = "";
