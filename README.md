@@ -14,6 +14,8 @@
 |---|---|---|
 | 3D 모델 | [Z-Anatomy](https://www.z-anatomy.com/), 원본 [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/) © The Database Center for Life Science | CC BY-SA 4.0 / CC BY-SA 2.1 JP |
 | 여성 생식기관 | [NIH Human Reference Atlas](https://humanatlas.io/3d-reference-library) (Visible Human Female) | CC BY 4.0 |
+| 여성 유방(유선엽·유관·쿠퍼인대 등) | [NIH Human Reference Atlas](https://3d.nih.gov/entries/3DPX-020977) (Visible Human Female) | CC BY 4.0 |
+| 근육 부착부·뼈 표지점 | Z-Anatomy | CC BY-SA 4.0 |
 | 영문 설명 | Wikipedia | CC BY-SA 3.0 |
 | 한글 신용어 일부 | [Wikidata](https://www.wikidata.org/) | CC0 |
 
