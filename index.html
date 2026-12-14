@@ -1362,14 +1362,14 @@ showDerm.onchange = () => {
 // region view: isolate one body region and pull its parts apart like an assembly guide
 const S = n => new RegExp(n, "i");
 const REGIONS = [
-  ["skull", "두개골", "skeleton", S("^(frontal bone|parietal bone|occipital bone|temporal bone|sphenoid|ethmoid|maxilla|mandible|zygomatic bone|nasal bone|lacrimal bone|palatine bone|vomer|inferior nasal concha)")],
-  ["spine", "척추", "skeleton", S("^(vertebra|sacrum|coccyx|intervertebral disc)")],
-  ["thorax", "흉곽", "skeleton", S("(\\brib$|\\brib\\.|costal cartilage|sternum|xiphoid)")],
+  ["skull", "두개골", "skeleton", S("^(frontal bone|parietal bone|occipital bone|temporal bone|sphenoid|ethmoid|maxilla|mandible|zygomatic bone|nasal bone|lacrimal bone|palatine bone|vomer|inferior nasal concha|(upper|lower) .*(incisor|canine|molar)|malleus|incus|stapes|sinus of|.*cells of ethmoid)")],
+  ["spine", "척추", "skeleton", S("^(atlas|axis|vertebra|sacrum|coccyx|intervertebral disc)")],
+  ["thorax", "흉곽", "skeleton", S("(\\brib$|\\brib\\.|costal cartilage|sternum|xiphoid|^vertebra T)")],
   ["pelvis", "골반", "skeleton", S("^(hip bone|sacrum|coccyx)")],
   ["armL", "어깨·팔 (좌)", "skeleton", S("^(clavicle|scapula|humerus|radius|ulna)\\.l$")],
   ["armR", "어깨·팔 (우)", "skeleton", S("^(clavicle|scapula|humerus|radius|ulna)\\.r$")],
-  ["handL", "손 (좌)", "skeleton", S("^(scaphoid|lunate|triquetrum|pisiform|trapezium|trapezoid|capitate|hamate|.*metacarpal|.*of hand).*\\.l$")],
-  ["handR", "손 (우)", "skeleton", S("^(scaphoid|lunate|triquetrum|pisiform|trapezium|trapezoid|capitate|hamate|.*metacarpal|.*of hand).*\\.r$")],
+  ["handL", "손 (좌)", "skeleton", S("^(scaphoid|lunate|triquetrum|pisiform|trapezium|trapezoid bone|capitate|hamate|.*metacarpal|.*of hand).*\\.l$")],
+  ["handR", "손 (우)", "skeleton", S("^(scaphoid|lunate|triquetrum|pisiform|trapezium|trapezoid bone|capitate|hamate|.*metacarpal|.*of hand).*\\.r$")],
   ["legL", "다리 (좌)", "skeleton", S("^(femur|patella|tibia|fibula)\\.l$")],
   ["legR", "다리 (우)", "skeleton", S("^(femur|patella|tibia|fibula)\\.r$")],
   ["footL", "발 (좌)", "skeleton", S("^(talus|calcaneus|navicular|cuboid|.*cuneiform|.*metatarsal|.*of foot).*\\.l$")],
@@ -1379,7 +1379,33 @@ const REGIONS = [
 ];
 let region = null;
 const regionSel = document.getElementById("region"), explodeIn = document.getElementById("explode"), showLabels = document.getElementById("showLabels");
+// ligaments, cartilages and other soft parts of the skeleton layer have no region of their own: they go with the bones they lie on
+const SOFT = /^(?!.*thyrohyoid).*(ligament|capsul|membrane|disc|pulposus|labrum|menisc|symphysis|(alar|septal|costal|triradiate) cartilage|oblique cord|orbicularis|fat pad)/i;
+function findBones() { // x.bones: the nearest bone (within 1 cm) at 12 points spread over the part
+  const sk = parts.filter(x => x.layer.id === "skeleton"), v = new THREE.Vector3();
+  const bones = sk.filter(x => !SOFT.test(x.name)).map(x => ({ name: x.name, pts: samplePoints([x.mesh], 400), box: new THREE.Box3().setFromObject(x.mesh).expandByScalar(0.01) }));
+  for (const x of sk) {
+    if (!SOFT.test(x.name)) continue;
+    const pos = x.mesh.geometry.attributes.position;
+    x.bones = [];
+    for (let k = 0; k < 12; k++) {
+      v.fromBufferAttribute(pos, Math.floor(k * (pos.count - 1) / 11)).applyMatrix4(x.mesh.matrixWorld);
+      let best = 0.01, name = null;
+      for (const b of bones) if (b.box.containsPoint(v)) { const d = nearest(b.pts, v.x, v.y, v.z); if (d < best) { best = d; name = b.name; } }
+      if (name) x.bones.push(name);
+    }
+  }
+}
+function inRegion(x, r) {
+  if (x.layer.id !== r[2]) return false;
+  if (r[2] !== "skeleton") return region.box.containsPoint(x.center);
+  if (r[3].test(x.name)) return true;
+  // at least half of it lies on this region's bones, and it does not run far out of the region (the long ligaments of the spine)
+  return !!x.bones?.length && x.bones.filter(b => r[3].test(b)).length >= x.bones.length / 2
+    && region.box.clone().expandByScalar(0.03).containsBox(x.mesh.geometry.boundingBox);
+}
 function buildRegions() {
+  findBones();
   for (const [id, label, layer, re] of REGIONS) {
     const box = { m: new THREE.Box3(), f: new THREE.Box3() };
     for (const x of parts) if (x.layer.id === layer && re.test(x.name)) {
@@ -1396,7 +1422,7 @@ regionSel.onchange = () => {
   const r = REGIONS.find(r => r[0] === regionSel.value);
   region = r ? { id: r[0], box: r.box[sex], center: r.box[sex].getCenter(new THREE.Vector3()) } : null;
   // only the region's own layer, so the assembly view is not buried under muscles
-  for (const x of parts) x.inRegion = !!region && x.layer.id === r[2] && region.box.containsPoint(x.center);
+  for (const x of parts) x.inRegion = !!region && inRegion(x, r);
   explode();
   refreshVis();
   const box = region ? region.box : layerState.skeleton && new THREE.Box3().setFromObject(layerState.skeleton.root);
