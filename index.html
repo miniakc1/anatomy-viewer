@@ -149,7 +149,7 @@
   설명문: Wikipedia (CC BY-SA 3.0) 도입부를 한국어로 번역 ·
   한글 용어: 구용어(한자어) 우선 표시, 신용어는 <a href="https://www.wikidata.org/" target="_blank" rel="noopener">Wikidata</a> (CC0)와 자체 번역("번역" 표시) ·
   근육 부착부·뼈 표지점: Z-Anatomy ·
-  질(해부학 그림 참고 근사 모형)·여성 골반·얼굴(남성 모델 변형 근사)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·방광·골반 결장·직장·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female 등), 골반에 맞춰 크기·위치·모양 조정 ·
+  질(해부학 그림 참고 근사 모형)·여성 체형·얼굴(남성 모델 변형 근사)·피부분절(근사 지도): 직접 제작 · 여성 생식기관·방광·골반 결장·직장·유방: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">NIH Human Reference Atlas</a> (CC BY 4.0, Visible Human Female 등), 골반에 맞춰 크기·위치·모양 조정 ·
   변경: 웹용으로 메시 단순화·압축, 색상 재지정 · 개인 학습용
 </div>
 
@@ -673,16 +673,95 @@ function addVagina(uterus, root) {
 // nerve and skin move together, so nothing pokes through). Whole-body shape (bodyWarp): wider and rounder pelvis with a
 // wider pubic arch, femoral heads further apart (thighs slant in toward the knees), smaller brow ridge and chin, flatter
 // laryngeal prominence, narrower nose. Skin only: breasts drawn over the glands, buttocks, fuller lips.
+// Then femaleShape gives the whole body female proportions (trunk, limbs, head, stature).
 // shortcut: a morph of the male model guided by textbook sex differences, not a scanned female body; swap in real female
 // models fitting this skeleton if they appear.
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const bell = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+// smooth function of height through [y, value] knots (5 mm table, blurred so no crease shows at a knot)
+function curve(...k) {
+  let t = Array.from({ length: 401 }, (_, i) => {
+    const y = i * 0.005 - 0.1; let j = 1; while (j < k.length - 1 && y > k[j][0]) j++;
+    const [a, p] = k[j - 1], [b, q] = k[j];
+    return p + (q - p) * Math.min(1, Math.max(0, (y - a) / (b - a)));
+  });
+  for (let n = 0; n < 3; n++) t = t.map((_, i) => { let a = 0; for (let d = -4; d <= 4; d++) a += t[Math.min(400, Math.max(0, i + d))]; return a / 9; });
+  return y => { const f = Math.min(399.999, Math.max(0, (y + 0.1) / 0.005)), i = f | 0; return t[i] + (t[i + 1] - t[i]) * (f - i); };
+}
+// how much a point belongs to the arm (1) rather than the trunk or thigh (0): the gap between them on this model, by height
+const armEdge = curve([0.64, 0.205], [0.84, 0.203], [0.92, 0.192], [1.0, 0.170], [1.08, 0.162], [1.16, 0.165], [1.24, 0.164], [1.36, 0.152], [1.46, 0.150]);
+const armW = (ax, y) => y < 0.64 ? 0 : sstep(-0.012, 0.012, ax - armEdge(y));
+// Female proportions. Values are female/male ratios divided by the stature ratio STATURE, so 1 = "shrinks with height only".
+// Bones: means of 121 measurements in men and women (Morandini et al. 2025, PMC12808299): clavicle .90, humerus .91 long and
+// .86 wide, radius/ulna .885, sternum width .89, femur .92 long and .88 wide, tibia .91/.87, foot .91-.93, iliac breadth .96,
+// sacral breadth 1.00, pubis 1.02. Chest width .92, depth .88 (Ferron-Vivo & Ruperez 2024, PMC11618234).
+// Skin over the legs is fuller (subcutaneous fat); head size and waist are set by eye.
+// Shoulder width was fitted to .88 by judgement, which leaves the clavicle and ribs about 2-4 points narrower than the means.
+const STATURE = 0.92;
+const TRUNK_X = curve([0.92, 1], [1.02, 0.975], [1.10, 0.92], [1.18, 0.95], [1.30, 0.98], [1.42, 0.955], [1.47, 0.95], [1.53, 1], [1.60, 1.028]);
+const TRUNK_Z = curve([0.92, 1], [1.02, 0.98], [1.10, 0.93], [1.20, 0.93], [1.30, 0.945], [1.42, 0.95], [1.47, 0.94], [1.53, 1], [1.60, 1.028]);
+const ARM_X = curve([0.72, 0.275], [0.80, 0.275], [0.88, 0.262], [0.96, 0.246], [1.04, 0.232], [1.16, 0.218], [1.24, 0.203], [1.32, 0.188], [1.40, 0.165]); // bone axes of the male model
+const ARM_Z = curve([0.72, 0.070], [0.76, 0.043], [0.80, 0.028], [0.84, 0.013], [0.88, -0.002], [0.96, -0.021], [1.04, -0.032], [1.16, -0.042], [1.32, -0.028], [1.40, -0.025]);
+const LEG_X = curve([0.04, 0.080], [0.10, 0.078], [0.20, 0.088], [0.36, 0.087], [0.45, 0.077], [0.52, 0.083], [0.64, 0.099], [0.76, 0.115], [0.86, 0.100]);
+const LEG_Z = curve([0.10, -0.035], [0.36, -0.030], [0.45, -0.027], [0.52, -0.010], [0.64, -0.004], [0.86, -0.010]);
+const LEG_R = curve([0.04, 0.965], [0.10, 0.95], [0.20, 0.935], [0.36, 0.935], [0.45, 0.95], [0.64, 0.96], [0.86, 0.96]);
+const LEG_SKIN = curve([0.04, 0.965], [0.10, 0.95], [0.20, 0.97], [0.36, 1.02], [0.45, 0.975], [0.52, 0.99], [0.64, 1.01], [0.76, 1.035], [0.86, 1.035]);
+const HIP = new THREE.Vector3(0.089, 0.860, -0.005); // femoral head centre (after bodyWarp)
+function femaleShape(v, skin) {
+  const { x: px, y: py, z: pz } = v, ax = Math.abs(px), a = armW(ax, py);
+  // trunk, neck and head: scaled about the body axis
+  let x = ax * TRUNK_X(py), z = -0.02 + (pz + 0.02) * TRUNK_Z(py), y = py + 0.028 * Math.max(0, py - 1.53);
+  y += 0.012 * bell(py, 1.235, 0.05) * sstep(0.04, 0.07, pz) * (1 - sstep(0.03, 0.09, ax)); // shorter body of sternum
+  const l = py < 0.86 ? (1 - sstep(0.72, 0.86, py)) * sstep(0, 0.0001 + 0.03 * sstep(0.58, 0.74, py), ax) * (1 - a) : 0;
+  if (l) { // leg: slimmer about its bone axis; the skin grows outward only, so the thighs do not meet at the midline
+    const X = LEG_X(py), Z = LEG_Z(py), r = skin ? LEG_SKIN(py) : LEG_R(py), rx = ax < X && py > 0.45 ? Math.min(1, r) : r;
+    x += l * (X + rx * (ax - X) - x);
+    z += l * (Z + (r + (0.985 - r) * (1 - sstep(0.05, 0.11, py))) * (pz - Z) - z); // the foot keeps its length
+  }
+  if (a) { // arm: slimmer about its bone axis, narrower shoulders, shorter forearm, 3 degrees more carrying angle
+    const X = ARM_X(py), Z = ARM_Z(py), low = Math.max(0, 1.10 - py);
+    const d = Math.hypot(ax - X, pz - Z), r = 0.935 - 0.12 * Math.max(0, 1 - 0.035 / d) * sstep(0.86, 0.98, py); // more than 3.5 cm off the bone axis is muscle: slimmer still
+    x += a * (X - 0.0075 + 0.052 * low + r * (ax - X) - x);
+    z += a * (Z + r * (pz - Z) - z);
+    y += a * (0.01 * Math.min(0.27, Math.max(0, 1.37 - py)) + 0.038 * Math.min(0.24, low));
+  }
+  if (!skin) { // smaller femoral head and socket inside the wide pelvis
+    const dx = ax - HIP.x, dy = py - HIP.y, dz = pz - HIP.z, k = -0.08 * (1 - sstep(0.026, 0.065, Math.hypot(dx, dy, dz)));
+    x += k * dx; y += k * dy; z += k * dz;
+  }
+  v.set(Math.sign(px) * x, y, z).multiplyScalar(STATURE);
+}
+// last step of the female body: every part that female mode shows, the female-only ones included, goes through femaleShape.
+// Female-only parts keep their first shape as geoM, so depth ranks are measured in the same space as the male body
+function applyFemaleShape() {
+  const v = new THREE.Vector3();
+  for (const x of parts) {
+    if (x.sex === "m") continue;
+    const u = x.mesh.userData, W = x.mesh.matrixWorld, inv = W.clone().invert();
+    femaleShape(x.centerF = (x.centerM = x.center).clone(), x.layer.id === "skin");
+    if (x.layer.id === "landmarks") { u.posM ||= x.mesh.position.clone(); femaleShape(u.posF ||= u.posM.clone()); continue; }
+    if (!u.geoF) { u.geoM = x.mesh.geometry; u.geoF = reshaped(u.geoM); }
+    const pos = u.geoF.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      femaleShape(v.fromBufferAttribute(pos, i).applyMatrix4(W), x.layer.id === "skin");
+      v.applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // normals stay: the change is mild, and new ones would show the patch borders
+  }
+}
+// copy of a geometry with its own positions; the other attributes are shared to save memory
+function reshaped(geo, positions) {
+  const g = new THREE.BufferGeometry().setIndex(geo.index);
+  for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+  g.userData = { ...geo.userData };
+  return g.setAttribute("position", positions ? new THREE.BufferAttribute(positions, 3) : geo.attributes.position.clone());
+}
 function bodyWarp(v) {
   let { x: px, y: py, z: pz } = v;
   const ax = Math.abs(px);
-  // pelvis band: up to +10% width at the pubic arch, +7% at the hip joints, fading out above the iliac crest and toward the
-  // knee; arms and hands (|x| > 0.19) stay put
-  const b = sstep(0.68, 0.82, py) * (1 - sstep(0.95, 1.06, py)) * (1 - sstep(0.16, 0.2, ax));
+  // pelvis band (before femaleShape shrinks everything with height): up to +10% width at the pubic arch, +7% at the hip joints, fading out above the iliac crest and toward the
+  // knee (evenly, so the whole thigh slants); arms and hands stay put
+  const b = Math.min(1, Math.max(0, (py - 0.45) / 0.37)) * (1 - sstep(0.95, 1.06, py)) * (1 - armW(ax, py));
   if (b) { px *= 1 + b * (0.07 + 0.03 * (1 - sstep(0.8, 0.9, py))); pz = -0.02 + (pz + 0.02) * (1 + 0.03 * b); }
   px *= 1 + 0.2 * bell(py, 0.815, 0.025) * sstep(-0.03, 0.0, pz) * (1 - sstep(0.04, 0.08, ax)); // pubic arch: ~70° (male) opened toward ~90°
   if (py > 1.43) { // head and neck; every layer, so facial nerves stay inside. Front of the head only (the skull base,
@@ -738,15 +817,15 @@ function makeFemaleBody() {
     if (!moved) continue;
     const u = x.mesh.userData;
     u.geoM = geo;
-    u.geoF = geo.clone();
-    u.geoF.setAttribute("position", new THREE.BufferAttribute(out, 3));
-    u.geoF.computeVertexNormals();
-    u.geoF.computeBoundingBox(); u.geoF.computeBoundingSphere(); // clone() copied the male bounds: stale ones break picking/culling
+    u.geoF = reshaped(geo, out);
+    u.geoF.deleteAttribute("normal"); // shared with the male geometry: make new ones instead of writing into it
+    u.geoF.computeVertexNormals(); // bounds: applyFemaleShape
   }
   clipBelow("Descending colon", 0.945); // the HRA descending colon takes over below the pelvic brim (its HRA y 0.095 lands here)
   for (const [a, b, d, r] of PRESS) press(femalePart(a), femalePart(b), new THREE.Vector3(...d), r);
   makeVulva();
   makeHair();
+  applyFemaleShape();
   setSex(sex);
 }
 // the HRA pelvic organs come from another body: where they still run into this one's psoas, iliac vessels and small gut
@@ -901,6 +980,10 @@ function makeHair() {
   parts.push(x); layerState.skin.root.add(m); m.visible = visOK(x);
 }
 function setSex(s) {
+  if (s !== sex && home) { // keep looking at the same body part: the female body is shorter
+    const d = controls.target.clone().multiplyScalar((s === "f" ? STATURE : 1 / STATURE) - 1);
+    controls.target.add(d); camera.position.add(d);
+  }
   sex = s;
   document.getElementById("sexM").setAttribute("aria-pressed", s === "m");
   document.getElementById("sexF").setAttribute("aria-pressed", s === "f");
@@ -908,7 +991,10 @@ function setSex(s) {
     const u = x.mesh.userData;
     if (u.geoF) x.mesh.geometry = s === "f" ? u.geoF : u.geoM;
     if (u.posF) x.mesh.position.copy(s === "f" ? u.posF : u.posM);
+    if (x.centerF) x.center = s === "f" ? x.centerF : x.centerM;
   }
+  placeDerm();
+  if (region) regionSel.onchange(); // the region's box and the exploded positions differ by sex
   refreshVis();
   if (selected) select(selected, selGroup && groupOf(selected)); // the group members change with sex
 }
@@ -924,8 +1010,8 @@ function resetCamera() {
   const center = box.getCenter(new THREE.Vector3());
   home ||= { center, dist: size.y * 1.9 }; // first call fixes the body axis (later calls may see exploded parts)
   // glTF is +Y up, anterior faces -Y in Blender -> +Z in glTF
-  camera.position.set(home.center.x, home.center.y, home.center.z + home.dist);
-  controls.target.copy(home.center);
+  controls.target.copy(home.center).multiplyScalar(sex === "f" ? STATURE : 1);
+  camera.position.copy(controls.target).add(new THREE.Vector3(0, 0, home.dist));
   sun.position.set(center.x + 1, center.y + 2, center.z + 3);
   controls.update();
 }
@@ -1252,11 +1338,13 @@ function buildDerm() {
     const div = document.createElement("div");
     div.className = "lbl"; div.style.pointerEvents = "none"; div.style.fontWeight = "600";
     div.textContent = DERM_NAME(parseInt(k));
-    const o = new CSS2DObject(div); o.position.copy(p); o.visible = false;
+    const o = new CSS2DObject(div); o.userData.p = p; o.visible = false;
     o.userData.n = new THREE.Vector3(0, 0, k.endsWith("b") ? -1 : 1);
     scene.add(o); dermLabels.push(o);
   }
+  placeDerm();
 }
+function placeDerm() { for (const o of dermLabels) { o.position.copy(o.userData.p); if (sex === "f") { bodyWarp(o.position); femaleShape(o.position, true); } } }
 showDerm.onchange = () => {
   if (!layerState.skin) return;
   if (!dermMat) buildDerm();
@@ -1293,17 +1381,20 @@ let region = null;
 const regionSel = document.getElementById("region"), explodeIn = document.getElementById("explode"), showLabels = document.getElementById("showLabels");
 function buildRegions() {
   for (const [id, label, layer, re] of REGIONS) {
-    const box = new THREE.Box3();
-    for (const x of parts) if (x.layer.id === layer && re.test(x.name)) box.expandByObject(x.mesh);
-    if (box.isEmpty()) continue;
-    box.expandByVector(box.getSize(new THREE.Vector3()).multiplyScalar(0.03));
+    const box = { m: new THREE.Box3(), f: new THREE.Box3() };
+    for (const x of parts) if (x.layer.id === layer && re.test(x.name)) {
+      const { geoM = x.mesh.geometry, geoF = geoM } = x.mesh.userData, W = x.mesh.matrixWorld;
+      box.m.union(geoM.boundingBox.clone().applyMatrix4(W)); box.f.union(geoF.boundingBox.clone().applyMatrix4(W));
+    }
+    if (box.m.isEmpty()) continue;
+    for (const b of [box.m, box.f]) b.expandByVector(b.getSize(new THREE.Vector3()).multiplyScalar(0.03));
     REGIONS.find(r => r[0] === id).box = box;
     regionSel.add(new Option(label, id));
   }
 }
 regionSel.onchange = () => {
   const r = REGIONS.find(r => r[0] === regionSel.value);
-  region = r ? { id: r[0], box: r.box, center: r.box.getCenter(new THREE.Vector3()) } : null;
+  region = r ? { id: r[0], box: r.box[sex], center: r.box[sex].getCenter(new THREE.Vector3()) } : null;
   // only the region's own layer, so the assembly view is not buried under muscles
   for (const x of parts) x.inRegion = !!region && x.layer.id === r[2] && region.box.containsPoint(x.center);
   explode();
